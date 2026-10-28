@@ -1,7 +1,8 @@
 from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
-from novel_translator.db.models import Book, Chapter, Paragraph, TranslationRow
+from novel_translator.db.models import Book, Chapter, Character, Paragraph, TranslationRow
+from novel_translator.memory.names import normalize_names
 
 
 def export_book(factory: sessionmaker[Session], book_id: int, output: Path, combined: bool = False,
@@ -12,6 +13,7 @@ def export_book(factory: sessionmaker[Session], book_id: int, output: Path, comb
         if not book:
             raise ValueError(f"Unknown book ID {book_id}")
         chapters = list(session.scalars(select(Chapter).where(Chapter.book_id == book_id).order_by(Chapter.number)))
+        names = list(session.scalars(select(Character).where(Character.book_id == book_id, Character.approved.is_(True))))
         folder = output / book.title.replace(" ", "_")
         folder.mkdir(parents=True, exist_ok=True)
         combined_text = []
@@ -22,7 +24,7 @@ def export_book(factory: sessionmaker[Session], book_id: int, output: Path, comb
                 if allow_incomplete:
                     continue
                 raise ValueError(f"Chapter {chapter.number} incomplete; export aborted")
-            text = chapter.title + "\n\n" + "\n\n".join(t.text for _, t in rows) + "\n"
+            text = f"บทที่ {chapter.number}\n\n" + "\n\n".join(normalize_names(t.text, names) for _, t in rows) + "\n"
             path = folder / f"chapter_{chapter.number:04d}.txt"
             path.write_text(text, encoding="utf-8")
             written.append(path)

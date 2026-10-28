@@ -60,3 +60,30 @@ def parse_document(path: Path) -> list[tuple[str, list[str]]]:
         return parse_epub(path)
     raise ValueError(f"Unsupported format: {path.suffix}")
 
+
+def parse_input(path: Path) -> list[tuple[int, str, list[str]]]:
+    """A file is a book; a directory of numbered TXT files is one serial book."""
+    if not path.is_dir():
+        return [(number, title, parts) for number, (title, parts) in enumerate(parse_document(path), 1)]
+    episodes = []
+    for item in path.iterdir():
+        if item.name == ".gitkeep":
+            continue
+        match = re.fullmatch(r"chapter[_ -]0*(\d+)(?:[_ -].*)?\.txt", item.name, re.IGNORECASE)
+        if not item.is_file() or not match:
+            raise ValueError(f"Unsupported episode entry: {item.name}; use chapter_0001.txt")
+        number = int(match.group(1))
+        parsed = parse_txt(item)
+        if number < 1 or len(parsed) != 1 or not parsed[0][1]:
+            raise ValueError(f"Expected one nonempty chapter in {item.name}")
+        title, parts = parsed[0]
+        marker = re.match(r"(?i)^chapter\s+(\d+)", title)
+        if marker and int(marker.group(1)) != number:
+            raise ValueError(f"Chapter marker does not match filename: {item.name}")
+        episodes.append((number, title, parts))
+    episodes.sort(key=lambda episode: episode[0])
+    numbers = [number for number, _, _ in episodes]
+    if not numbers or numbers != list(range(numbers[0], numbers[-1] + 1)):
+        raise ValueError("Episode folder must contain consecutive numbered chapters")
+    return episodes
+

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from novel_translator.config import Settings
 from novel_translator.db.models import Book, Chapter, ChapterSummary, Character, Chunk, Glossary, LLMUsage, Paragraph, TranslationJob, TranslationRow
 from novel_translator.ingestion.chunker import chunk_paragraphs
-from novel_translator.ingestion.parsers import parse_document
+from novel_translator.ingestion.parsers import parse_input
 from novel_translator.memory.context import build_context
 from novel_translator.pipeline.validator import validate
 from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
@@ -35,18 +35,34 @@ def digest(text: str) -> str:
 
 def import_book(factory: sessionmaker[Session], path: Path, settings: Settings) -> int:
     path = path.resolve()
-    chapters = parse_document(path)
-    source_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    chapters = parse_input(path)
+    if path.is_dir():
+        source_hash = digest("".join(f"{item.name}:{hashlib.sha256(item.read_bytes()).hexdigest()}\n"
+                                     for item in sorted(path.iterdir()) if item.name != ".gitkeep"))
+    else:
+        source_hash = hashlib.sha256(path.read_bytes()).hexdigest()
     with factory.begin() as session:
         existing = session.scalar(select(Book).where(Book.source_path == str(path)))
         if existing:
-            if existing.source_hash != source_hash:
+            if existing.source_hash == source_hash:
+                return existing.id
+            if not path.is_dir():
                 raise ValueError("Source changed; import as a new path or explicitly migrate the book")
-            return existing.id
-        book = Book(title=path.stem, source_hash=source_hash, source_path=str(path))
-        session.add(book)
-        session.flush()
-        for chapter_no, (title, texts) in enumerate(chapters, 1):
+            old = list(session.scalars(select(Chapter).where(Chapter.book_id == existing.id).order_by(Chapter.number)))
+            incoming = {number: (title, texts) for number, title, texts in chapters}
+            for chapter in old:
+                if chapter.number not in incoming or (chapter.title, [p.text for p in chapter.paragraphs]) != incoming[chapter.number]:
+                    raise ValueError(f"Existing chapter {chapter.number} changed; refusing to overwrite translations")
+            first_new = max((chapter.number for chapter in old), default=0)
+            chapters = [(number, title, texts) for number, title, texts in chapters if number > first_new]
+            book = existing
+            book.source_hash = source_hash
+        else:
+            book = Book(title=path.name if path.is_dir() else path.stem,
+                        source_hash=source_hash, source_path=str(path))
+            session.add(book)
+            session.flush()
+        for chapter_no, title, texts in chapters:
             chapter = Chapter(book_id=book.id, number=chapter_no, title=title)
             session.add(chapter)
             session.flush()

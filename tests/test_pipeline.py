@@ -1,15 +1,19 @@
 from pathlib import Path
+import json
+from types import SimpleNamespace
 import pytest
 from ebooklib import epub
 from sqlalchemy import select
 
 from novel_translator.config import Settings
-from novel_translator.db.models import Chapter, ChapterSummary, Chunk, Glossary, TranslationRow
+from novel_translator.db.models import Chapter, ChapterSummary, Character, Chunk, Glossary, Paragraph, TranslationRow
 from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book
 from novel_translator.ingestion.chunker import chunk_paragraphs
-from novel_translator.ingestion.parsers import parse_document
+from novel_translator.ingestion.parsers import parse_document, parse_input
+from novel_translator.llm.clients import CloudClient
 from novel_translator.memory.context import build_context
+from novel_translator.memory.names import approve_name, normalize_names
 from novel_translator.pipeline.orchestrator import import_book, resume_book, translate_book
 from novel_translator.pipeline.validator import validate
 from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
@@ -47,6 +51,38 @@ def test_txt_bom_and_chapters(tmp_path):
     assert parse_document(path) == [("Chapter 1", ["Hello.", "World."]), ("Chapter 2", ["Goodbye."])]
 
 
+def test_episode_folder_import_and_append(tmp_path):
+    settings, factory = setup(tmp_path)
+    folder = tmp_path / "serial"
+    folder.mkdir()
+    (folder / "chapter_0002.txt").write_text("Chapter 2\n\nSecond episode.", encoding="utf-8")
+    (folder / "chapter_0001.txt").write_text("Chapter 1\n\nFirst episode.", encoding="utf-8-sig")
+    book_id = import_book(factory, folder, settings)
+    with factory() as session:
+        old = list(session.scalars(select(Paragraph.stable_id).order_by(Paragraph.id)))
+        assert [c.number for c in session.scalars(select(Chapter).order_by(Chapter.number))] == [1, 2]
+    (folder / "chapter_0003.txt").write_text("Third episode.", encoding="utf-8")
+    assert import_book(factory, folder, settings) == book_id
+    with factory() as session:
+        assert list(session.scalars(select(Paragraph.stable_id).order_by(Paragraph.id)))[:2] == old
+        assert [c.number for c in session.scalars(select(Chapter).order_by(Chapter.number))] == [1, 2, 3]
+    (folder / "chapter_0001.txt").write_text("Changed first episode.", encoding="utf-8")
+    with pytest.raises(ValueError, match="changed"):
+        import_book(factory, folder, settings)
+
+
+def test_episode_folder_rejects_gaps_and_unknown_files(tmp_path):
+    folder = tmp_path / "serial"
+    folder.mkdir()
+    (folder / "chapter_0001.txt").write_text("First.", encoding="utf-8")
+    (folder / "chapter_0003.txt").write_text("Third.", encoding="utf-8")
+    with pytest.raises(ValueError, match="consecutive"):
+        parse_input(folder)
+    (folder / "notes.pdf").write_text("not a chapter", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsupported"):
+        parse_input(folder)
+
+
 def test_epub_spine_order(tmp_path):
     book = epub.EpubBook()
     book.set_identifier("sample")
@@ -78,6 +114,62 @@ def test_response_validation():
             validate(response, targets)
     with pytest.raises(ValueError):
         TranslationResponse.model_validate_json("not json")
+    with pytest.raises(ValueError, match="no Thai"):
+        validate(TranslationResponse.model_validate({"paragraphs": [{"paragraph_id": "a", "text": "The same English sentence."}]}),
+                 [("a", "The original English sentence.")])
+    with pytest.raises(ValueError, match="Chinese"):
+        validate(TranslationResponse.model_validate({"paragraphs": [{"paragraph_id": "a", "text": "ภาษาไทย 他"}]}),
+                 [("a", "A source sentence.")])
+
+
+def test_local_translation_requests_schema_without_thinking():
+    client = CloudClient("ollama", "qwen3:4b", "http://localhost:11434/v1/")
+    calls = []
+    def fake_chat(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(message=SimpleNamespace(content='{"paragraphs":[{"paragraph_id":"p1","text":"สวัสดี"}]}'),
+                               prompt_eval_count=20, eval_count=8)
+    client.local_client.chat = fake_chat
+    result = client.translate({"targets": [["p1", "Hello"]], "reference_before": [], "reference_after": [], "glossary": []})
+    assert result.paragraphs[0].text == "สวัสดี"
+    assert "/no_think" in calls[0]["messages"][0]["content"]
+    assert calls[0]["format"]["required"] == ["paragraphs"]
+    assert calls[0]["format"]["properties"]["paragraphs"]["prefixItems"][0]["properties"]["paragraph_id"]["const"] == "p1"
+    assert client.usage == (20, 8)
+
+
+def test_local_translation_batches_preserve_ids():
+    client = CloudClient("ollama", "qwen3:4b", "http://localhost:11434/v1/")
+    calls = []
+    def fake_chat(**kwargs):
+        calls.append(kwargs)
+        ids = [item["properties"]["paragraph_id"]["const"] for item in kwargs["format"]["properties"]["paragraphs"]["prefixItems"]]
+        return SimpleNamespace(message=SimpleNamespace(content=json.dumps({"paragraphs": [
+            {"paragraph_id": id, "text": "ภาษาไทย"} for id in ids]})), prompt_eval_count=5, eval_count=5)
+    client.local_client.chat = fake_chat
+    targets = [(f"p{i}", "An English sentence.") for i in range(6)]
+    response = client.translate({"targets": targets, "reference_before": [], "reference_after": [], "glossary": []})
+    assert [p.paragraph_id for p in response.paragraphs] == [id for id, _ in targets]
+    assert len(calls) == 2
+    assert client.usage == (10, 10)
+
+
+def test_translategemma_assigns_ids_without_json():
+    client = CloudClient("ollama", "translategemma:4b", "http://localhost:11434/v1/")
+    calls = []
+    def fake_chat(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(message=SimpleNamespace(content="คำแปลภาษาไทย"),
+                               prompt_eval_count=10, eval_count=4)
+    client.local_client.chat = fake_chat
+    context = {"targets": [("p1", "A sentence."), ("p2", "Another sentence.")],
+               "glossary": [("Sunny", "ซันนี่")], "characters": []}
+    response = client.translate(context)
+    assert [p.paragraph_id for p in response.paragraphs] == ["p1", "p2"]
+    assert len(calls) == 2 and all("format" not in call for call in calls)
+    assert "Sunny = ซันนี่" in calls[0]["messages"][0]["content"]
+    assert "\n\n\nA sentence." in calls[0]["messages"][0]["content"]
+    assert client.usage == (20, 8)
 
 
 def test_memory_future_exclusion_and_glossary(tmp_path):
@@ -94,6 +186,27 @@ def test_memory_future_exclusion_and_glossary(tmp_path):
     assert context["glossary"] == [("moon", "จันทร์")]
     assert context["previous_summary"] == "summary 1"
     assert "summary 3" not in str(context)
+
+
+def test_approved_names_are_consistent_and_suggestions_not_mandatory(tmp_path):
+    settings, factory = setup(tmp_path)
+    path = tmp_path / "names.txt"
+    path.write_text("Chapter 1\n\nSunny spoke.\n\nSunless listened.", encoding="utf-8")
+    book_id = import_book(factory, path, settings)
+    with factory.begin() as session:
+        session.add(Character(book_id=book_id, name="Sunless", thai_name="ซันเลส", aliases="[]",
+                              approved=False, source_chapter=1))
+    with factory() as session:
+        context = build_context(session, book_id, 1, [("p", "Sunless listened.")], [], [], 1000)
+        assert context["characters"] == []
+    with factory.begin() as session:
+        approve_name(session, book_id, "Sunny", "ซันนี่", ["ซันนีย์", "ซันนี"])
+    with factory() as session:
+        names = list(session.scalars(select(Character).where(Character.book_id == book_id)))
+        context = build_context(session, book_id, 1, [("p", "Sunny spoke.")], [], [], 1000)
+        assert [c["thai_name"] for c in context["characters"]] == ["ซันนี่"]
+        assert ("Sunny", "ซันนี่") in context["glossary"]
+        assert normalize_names("Sunny พบซันนีย์และซันนี แต่ซันนี่อยู่แล้ว", names) == "ซันนี่ พบซันนี่และซันนี่ แต่ซันนี่อยู่แล้ว"
 
 
 def test_resume_checkpoint_and_export(tmp_path):
@@ -118,4 +231,4 @@ def test_resume_checkpoint_and_export(tmp_path):
     paths = export_book(factory, book_id, tmp_path / "output", combined=True)
     assert [p.name for p in paths] == ["chapter_0001.txt", "chapter_0002.txt", "complete.txt"]
     assert paths[0].read_text(encoding="utf-8").count("ไทย") == 12
-    assert paths[2].read_text(encoding="utf-8").index("Chapter 1") < paths[2].read_text(encoding="utf-8").index("Chapter 2")
+    assert paths[2].read_text(encoding="utf-8").index("บทที่ 1") < paths[2].read_text(encoding="utf-8").index("บทที่ 2")

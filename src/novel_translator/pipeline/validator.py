@@ -14,6 +14,12 @@ def validate(response: TranslationResponse, targets: list[tuple[str, str]], term
     for source, translated in zip((text for _, text in targets), (p.text for p in response.paragraphs)):
         if source.strip() and not translated.strip():
             raise ValueError("Nonempty source has empty translation")
+        if len(re.findall(r"[A-Za-z]", source)) >= 12 and not re.search(r"[\u0e00-\u0e7f]", translated):
+            raise ValueError("Translation contains no Thai script for an English paragraph")
+        if re.search(r"[\u4e00-\u9fff]", translated):
+            raise ValueError("Translation contains unexpected Chinese characters")
+        if source.strip().casefold() == translated.strip().casefold() and re.search(r"[A-Za-z]", source):
+            raise ValueError("Translation copied the English source unchanged")
         for original, thai in terms:
             if re.search(r"(?<!\w)" + re.escape(original) + r"(?!\w)", source, re.IGNORECASE) and thai not in translated:
                 raise ValueError(f"Approved term missing: {original} -> {thai}")

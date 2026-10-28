@@ -8,7 +8,8 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
                   before: list[tuple[str, str]], after: list[tuple[str, str]], budget: int) -> dict:
     source = " ".join(text for _, text in targets).casefold()
     glossary = [(g.term, g.thai) for g in session.scalars(select(Glossary).where(Glossary.book_id == book_id, Glossary.approved.is_(True), Glossary.source_chapter <= chapter_number).order_by(Glossary.term)) if g.term.casefold() in source]
-    characters = [dict(name=c.name, thai_name=c.thai_name, aliases=json.loads(c.aliases), speech_notes=c.speech_notes) for c in session.scalars(select(Character).where(Character.book_id == book_id, Character.source_chapter <= chapter_number).order_by(Character.name)) if c.name.casefold() in source or any(a.casefold() in source for a in json.loads(c.aliases))]
+    characters = [dict(name=c.name, thai_name=c.thai_name, aliases=json.loads(c.aliases), speech_notes=c.speech_notes) for c in session.scalars(select(Character).where(Character.book_id == book_id, Character.approved.is_(True), Character.source_chapter <= chapter_number).order_by(Character.name)) if c.name.casefold() in source or any(a.casefold() in source for a in json.loads(c.aliases))]
+    glossary = list(dict.fromkeys([*glossary, *((c["name"], c["thai_name"]) for c in characters if c["thai_name"])]))
     summaries = list(session.scalars(select(ChapterSummary).where(ChapterSummary.book_id == book_id, ChapterSummary.chapter_number < chapter_number).order_by(ChapterSummary.chapter_number.desc()).limit(4)))
     context = dict(glossary=glossary, characters=characters, previous_summary=summaries[0].summary if summaries and summaries[0].chapter_number == chapter_number - 1 else "", rolling_summary=" ".join(s.summary for s in reversed(summaries)), reference_before=before, reference_after=after, targets=targets)
     # Trim reference material first; targets are never truncated.

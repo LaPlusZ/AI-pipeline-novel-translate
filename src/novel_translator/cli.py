@@ -6,6 +6,7 @@ from novel_translator.config import load_settings
 from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book
 from novel_translator.llm.clients import CloudClient, LocalClient
+from novel_translator.memory.names import approve_name
 from novel_translator.pipeline.orchestrator import import_book, resume_book, status_book, translate_book
 
 app = typer.Typer(no_args_is_help=True)
@@ -52,6 +53,15 @@ def resume(book_id: int = typer.Option(...), cloud_only: bool = False):
 def status(book_id: int = typer.Option(...)):
     settings = load_settings()
     typer.echo(str(status_book(session_factory(settings.database_url), book_id)))
+
+
+@app.command("name-approve")
+def name_approve(book_id: int = typer.Option(...), name: str = typer.Option(...),
+                 thai: str = typer.Option(...), alias: list[str] = typer.Option([])):
+    settings = load_settings()
+    with session_factory(settings.database_url).begin() as session:
+        approve_name(session, book_id, name, thai, alias or None)
+    typer.echo(f"Approved {name} -> {thai}")
 
 
 @app.command()

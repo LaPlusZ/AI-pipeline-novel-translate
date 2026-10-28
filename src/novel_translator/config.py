@@ -13,7 +13,7 @@ class Settings:
     max_tokens: int = 1200
     context_tokens: int = 1600
     max_attempts: int = 3
-    prompt_version: str = "1"
+    prompt_version: str = "2"
     cloud_model: str = ""
     cloud_base_url: str = ""
     cloud_api_key: str = ""

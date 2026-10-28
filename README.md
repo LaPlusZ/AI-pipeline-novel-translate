@@ -27,6 +27,8 @@ Copy-Item .env.example .env
 
 Edit `.env`: set `CLOUD_API_KEY`, `CLOUD_MODEL`, and, for a compatible non-OpenAI endpoint, `CLOUD_BASE_URL`. Never commit `.env`. Install [Ollama](https://ollama.com/download) separately, then run `ollama pull qwen3:4b` and start the Ollama service. Use `--cloud-only` when Ollama is unavailable. The default host and model are in `.env.example`.
 
+For fully local translation, run `ollama pull translategemma:4b`, then set `CLOUD_BASE_URL=http://localhost:11434/v1/`, `CLOUD_API_KEY=ollama`, and `CLOUD_MODEL=translategemma:4b`. The app sends TranslateGemma one source paragraph at a time using its recommended English-to-Thai prompt, assigns paragraph IDs in Python, and validates each reply. `--cloud-only` then means translation only; it skips the separate entity and summary steps. If a prior attempt failed, run `novel-translator resume --book-id <ID> --cloud-only`. Review literary nuance and names manually: deterministic checks catch copied English and missing paragraphs, not subtle mistranslations. The installed `qwen3:4b` variant may force lengthy thinking and copy English instead of translating.
+
 ## Reproduce
 
 ```powershell
@@ -39,6 +41,39 @@ pytest -q
 ```
 
 Import an EPUB by replacing the input path. The `import` command prints the book ID. For Ollama enrichment, omit `--cloud-only`. Run `novel-translator resume --book-id 1` after a failed translation. If the failed job used cloud-only mode, pass `--cloud-only` to resume as well. `export --allow-incomplete` skips unfinished chapters.
+
+## Web novel episodes
+
+Put one episode in each UTF-8 TXT file inside a folder named for the series:
+
+```text
+data/input/my_web_novel/
+├── chapter_0001.txt
+├── chapter_0002.txt
+└── chapter_0003.txt
+```
+
+Separate paragraphs with blank lines. Each file may begin with a matching `Chapter 1` marker, or contain only chapter prose. Files must have consecutive chapter numbers; unexpected files and gaps raise an error. The folder name becomes the book title. Import the **folder**, not each file:
+
+```powershell
+novel-translator import data/input/my_web_novel
+novel-translator translate --book-id 1 --start 1 --end 3 --cloud-only
+novel-translator export --book-id 1
+```
+
+Use the book ID printed by import. To add an episode later, create `chapter_0004.txt`, import the same folder again, then translate `--start 4 --end 4`. Existing chapters and their translations keep their IDs. Editing or removing an imported episode is rejected; use a new series folder or an explicit migration for revisions. A series previously imported as a single file remains a separate book when imported from a folder.
+
+## Character name consistency
+
+Approve preferred spellings before translating new episodes. Add observed misspellings as `--alias`; export will normalize only explicitly approved names and aliases:
+
+```powershell
+novel-translator name-approve --book-id 3 --name Sunny --thai ซันนี่ --alias ซันนีย์ --alias ซันนี
+novel-translator name-approve --book-id 3 --name Sunless --thai ซันเลส
+novel-translator export --book-id 3
+```
+
+Approved names are included in later translation prompts. This fixes name spelling, but a 4B translation model can still mistranslate meaning or produce stiff prose. Review chapters before relying on them; a style instruction alone did not reliably fix the tested errors.
 
 ## Workflow and storage
 
