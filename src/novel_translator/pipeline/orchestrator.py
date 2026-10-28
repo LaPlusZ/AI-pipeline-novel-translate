@@ -1,0 +1,180 @@
+import hashlib
+import json
+import logging
+from pathlib import Path
+from typing import Protocol
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from novel_translator.config import Settings
+from novel_translator.db.models import Book, Chapter, ChapterSummary, Character, Chunk, Glossary, LLMUsage, Paragraph, TranslationJob, TranslationRow
+from novel_translator.ingestion.chunker import chunk_paragraphs
+from novel_translator.ingestion.parsers import parse_document
+from novel_translator.memory.context import build_context
+from novel_translator.pipeline.validator import validate
+from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
+
+log = logging.getLogger(__name__)
+
+
+class Cloud(Protocol):
+    model: str
+    usage: tuple[int, int]
+    def translate(self, context: dict) -> TranslationResponse: ...
+
+
+class Local(Protocol):
+    def extract(self, text: str) -> EntityResponse: ...
+    def summarize(self, text: str) -> SummaryResponse: ...
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def import_book(factory: sessionmaker[Session], path: Path, settings: Settings) -> int:
+    path = path.resolve()
+    chapters = parse_document(path)
+    source_hash = hashlib.sha256(path.read_bytes()).hexdigest()
+    with factory.begin() as session:
+        existing = session.scalar(select(Book).where(Book.source_path == str(path)))
+        if existing:
+            if existing.source_hash != source_hash:
+                raise ValueError("Source changed; import as a new path or explicitly migrate the book")
+            return existing.id
+        book = Book(title=path.stem, source_hash=source_hash, source_path=str(path))
+        session.add(book)
+        session.flush()
+        for chapter_no, (title, texts) in enumerate(chapters, 1):
+            chapter = Chapter(book_id=book.id, number=chapter_no, title=title)
+            session.add(chapter)
+            session.flush()
+            items = []
+            for para_no, text in enumerate(texts, 1):
+                stable_id = f"b{book.id}-c{chapter_no}-p{para_no}"
+                session.add(Paragraph(chapter_id=chapter.id, number=para_no, stable_id=stable_id, text=text, source_hash=digest(text)))
+                items.append((stable_id, text))
+            for chunk_no, group in enumerate(chunk_paragraphs(items, settings.target_tokens, settings.max_tokens), 1):
+                session.add(Chunk(chapter_id=chapter.id, number=chunk_no, paragraph_ids=json.dumps([id for id, _ in group]),
+                                  source_hash=digest("\n".join(text for _, text in group)), prompt_version=settings.prompt_version))
+        return book.id
+
+
+def _suggest(session: Session, book_id: int, chapter_no: int, entities: EntityResponse) -> None:
+    for item in entities.glossary:
+        if not session.scalar(select(Glossary).where(Glossary.book_id == book_id, Glossary.term == item.term)):
+            session.add(Glossary(book_id=book_id, term=item.term, thai=item.thai, approved=False, source_chapter=chapter_no))
+    for item in entities.characters:
+        if not session.scalar(select(Character).where(Character.book_id == book_id, Character.name == item.name)):
+            session.add(Character(book_id=book_id, name=item.name, thai_name=item.thai_name, aliases=json.dumps(item.aliases),
+                                  speech_notes=item.speech_notes, approved=False, source_chapter=chapter_no))
+
+
+def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end: int, settings: Settings,
+                   cloud: Cloud, local: Local | None = None) -> tuple[int, int]:
+    if start < 1 or end < start or (not local and cloud is None):
+        raise ValueError("Invalid chapter range or provider")
+    with factory.begin() as session:
+        job = TranslationJob(book_id=book_id, start_chapter=start, end_chapter=end, cloud_only=local is None, status="running")
+        session.add(job)
+        session.flush()
+        job_id = job.id
+    completed = failed = 0
+    try:
+        with factory() as session:
+            chapters = list(session.scalars(select(Chapter).where(Chapter.book_id == book_id, Chapter.number.between(start, end)).order_by(Chapter.number)))
+        if not chapters:
+            raise ValueError("No chapters in requested range")
+        for chapter in chapters:
+            with factory() as session:
+                paras = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == chapter.id).order_by(Paragraph.number)))
+                chunks = list(session.scalars(select(Chunk).where(Chunk.chapter_id == chapter.id).order_by(Chunk.number)))
+            if local and not all(c.status == "completed" for c in chunks):
+                for offset in range(0, len(paras), 20):
+                    entities = local.extract("\n\n".join(p.text for p in paras[offset:offset+20]))
+                    with factory.begin() as session:
+                        _suggest(session, book_id, chapter.number, entities)
+            by_id = {p.stable_id: p for p in paras}
+            for chunk in chunks:
+                if chunk.status == "completed":
+                    if chunk.prompt_version != settings.prompt_version or chunk.model_version != cloud.model:
+                        raise ValueError(f"Completed chunk {chunk.id} uses a different prompt or model version")
+                    completed += 1
+                    continue
+                ids = json.loads(chunk.paragraph_ids)
+                targets = [(id, by_id[id].text) for id in ids]
+                if digest("\n".join(text for _, text in targets)) != chunk.source_hash:
+                    raise ValueError(f"Source changed for chunk {chunk.id}")
+                first, last = paras.index(by_id[ids[0]]), paras.index(by_id[ids[-1]])
+                with factory.begin() as session:
+                    dbchunk = session.get(Chunk, chunk.id)
+                    dbchunk.status = "running"
+                    dbchunk.attempts += 1
+                    dbchunk.error = ""
+                    dbchunk.model_version = cloud.model
+                    context = build_context(session, book_id, chapter.number, targets,
+                                            [(p.stable_id, p.text) for p in paras[max(0, first-2):first]],
+                                            [(p.stable_id, p.text) for p in paras[last+1:last+3]], settings.context_tokens)
+                try:
+                    for attempt in range(settings.max_attempts):
+                        try:
+                            response = cloud.translate(context)
+                            validate(response, targets, context["glossary"])
+                            break
+                        except (ValueError, json.JSONDecodeError):
+                            if attempt + 1 == settings.max_attempts:
+                                raise
+                    with factory.begin() as session:
+                        for item in response.paragraphs:
+                            session.add(TranslationRow(paragraph_id=by_id[item.paragraph_id].id, chunk_id=chunk.id, text=item.text))
+                        dbchunk = session.get(Chunk, chunk.id)
+                        dbchunk.status = "completed"
+                        dbchunk.error = ""
+                        usage = getattr(cloud, "usage", (0, 0))
+                        session.add(LLMUsage(chunk_id=chunk.id, book_id=book_id, provider="cloud", model=cloud.model,
+                                             input_tokens=usage[0], output_tokens=usage[1]))
+                    completed += 1
+                    log.info("Chapter %s chunk %s completed", chapter.number, chunk.number)
+                except Exception as exc:
+                    with factory.begin() as session:
+                        dbchunk = session.get(Chunk, chunk.id)
+                        dbchunk.status = "failed"
+                        dbchunk.error = str(exc)[:2000]
+                    failed += 1
+                    raise
+            if local:
+                with factory() as session:
+                    exists = session.scalar(select(ChapterSummary).where(ChapterSummary.chapter_id == chapter.id))
+                if not exists:
+                    summary = local.summarize("\n\n".join(p.text for p in paras))
+                    with factory.begin() as session:
+                        session.add(ChapterSummary(chapter_id=chapter.id, book_id=book_id, chapter_number=chapter.number, summary=summary.summary))
+        with factory.begin() as session:
+            session.get(TranslationJob, job_id).status = "completed"
+    except Exception:
+        with factory.begin() as session:
+            session.get(TranslationJob, job_id).status = "failed"
+        raise
+    return completed, failed
+
+
+def resume_book(factory: sessionmaker[Session], book_id: int, settings: Settings, cloud: Cloud, local: Local | None) -> tuple[int, int]:
+    with factory() as session:
+        job = session.scalar(select(TranslationJob).where(TranslationJob.book_id == book_id, TranslationJob.status == "failed").order_by(TranslationJob.id.desc()))
+        if not job:
+            raise ValueError("No failed job to resume")
+        if not job.cloud_only and local is None:
+            raise ValueError("This job used Ollama; resume without --cloud-only")
+        return translate_book(factory, book_id, job.start_chapter, job.end_chapter, settings, cloud, None if job.cloud_only else local)
+
+
+def status_book(factory: sessionmaker[Session], book_id: int) -> dict:
+    with factory() as session:
+        book = session.get(Book, book_id)
+        if not book:
+            raise ValueError(f"Unknown book ID {book_id}")
+        counts = dict(session.execute(select(Chunk.status, func.count()).join(Chapter, Chunk.chapter_id == Chapter.id).where(Chapter.book_id == book_id).group_by(Chunk.status)).all())
+        usage = session.execute(select(func.coalesce(func.sum(LLMUsage.input_tokens), 0), func.coalesce(func.sum(LLMUsage.output_tokens), 0)).where(LLMUsage.book_id == book_id)).one()
+        return dict(title=book.title, chapters=len(book.chapters), chunks=counts, input_tokens=usage[0], output_tokens=usage[1])
+

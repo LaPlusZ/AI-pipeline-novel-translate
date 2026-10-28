@@ -1,0 +1,16 @@
+.env
+.venv/
+.deps/
+.pytest_tmp/
+.tmp/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+data/input/*
+data/output/*
+!data/input/.gitkeep
+!data/input/sample.txt
+!data/output/.gitkeep
+

@@ -1,0 +1,6 @@
+target_tokens: 1000
+max_tokens: 1200
+context_tokens: 1600
+max_attempts: 3
+prompt_version: "1"
+

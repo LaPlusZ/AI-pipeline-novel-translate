@@ -1,0 +1,67 @@
+from pathlib import Path
+import logging
+import typer
+
+from novel_translator.config import load_settings
+from novel_translator.db.session import session_factory
+from novel_translator.export.txt_writer import export_book
+from novel_translator.llm.clients import CloudClient, LocalClient
+from novel_translator.pipeline.orchestrator import import_book, resume_book, status_book, translate_book
+
+app = typer.Typer(no_args_is_help=True)
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+
+def services(cloud_only: bool):
+    settings = load_settings()
+    cloud = CloudClient(settings.cloud_api_key, settings.cloud_model, settings.cloud_base_url)
+    local = None if cloud_only else LocalClient(settings.ollama_host, settings.ollama_model)
+    return settings, cloud, local
+
+
+@app.command()
+def init():
+    settings = load_settings()
+    session_factory(settings.database_url)
+    typer.echo(f"Initialized {settings.database_url}")
+
+
+@app.command("import")
+def import_command(path: Path):
+    settings = load_settings()
+    book_id = import_book(session_factory(settings.database_url), path, settings)
+    typer.echo(f"Imported book ID {book_id}")
+
+
+@app.command()
+def translate(book_id: int = typer.Option(...), start: int = 1, end: int = 10, cloud_only: bool = False):
+    settings, cloud, local = services(cloud_only)
+    completed, failed = translate_book(session_factory(settings.database_url), book_id, start, end, settings, cloud, local)
+    typer.echo(f"Chunks completed: {completed}; failed: {failed}")
+    typer.echo(str(status_book(session_factory(settings.database_url), book_id)))
+
+
+@app.command()
+def resume(book_id: int = typer.Option(...), cloud_only: bool = False):
+    settings, cloud, local = services(cloud_only)
+    completed, failed = resume_book(session_factory(settings.database_url), book_id, settings, cloud, local)
+    typer.echo(f"Chunks completed: {completed}; failed: {failed}")
+
+
+@app.command()
+def status(book_id: int = typer.Option(...)):
+    settings = load_settings()
+    typer.echo(str(status_book(session_factory(settings.database_url), book_id)))
+
+
+@app.command()
+def export(book_id: int = typer.Option(...), combined: bool = False, allow_incomplete: bool = False,
+           output: Path = Path("data/output")):
+    settings = load_settings()
+    paths = export_book(session_factory(settings.database_url), book_id, output, combined, allow_incomplete)
+    typer.echo(f"Exported {len(paths)} files to {output}")
+
+
+if __name__ == "__main__":
+    app()
+
