@@ -3,7 +3,6 @@ let chapters = [];
 let sections = [];
 let titles = {};
 let readChapters = new Set();
-let bookmarks = new Map();
 let current = null;
 let book = "";
 let scrollTimer;
@@ -36,7 +35,7 @@ async function flushSync() {
       syncPending.shift();
       remember(storageKey("sync-pending"), JSON.stringify(syncPending));
     }
-    $("syncStatus").textContent = "ตำแหน่งอ่านและอ่านจบซิงก์แล้ว · โน้ตอยู่ในเบราว์เซอร์นี้";
+    $("syncStatus").textContent = "ตำแหน่งอ่านและอ่านจบซิงก์แล้ว";
   } catch {
     $("syncStatus").textContent = "รอซิงก์เมื่อเชื่อมต่อได้";
   } finally { syncFlushing = false; }
@@ -78,41 +77,7 @@ async function initializeSync() {
     remotePosition = remote.chapter;
     remember(storageKey(`scroll:${remote.chapter}`), remote.scroll);
   }
-  $("syncStatus").textContent = "ตำแหน่งอ่านและอ่านจบซิงก์แล้ว · โน้ตอยู่ในเบราว์เซอร์นี้";
-}
-function bookmarkKey(chapter, index, quote) { return `${chapter}:${index}:${quote}`; }
-function saveBookmarks() {
-  remember(storageKey("bookmarks"), JSON.stringify([...bookmarks.values()]));
-  renderBookmarks();
-}
-function renderBookmarks() {
-  const fragment = document.createDocumentFragment();
-  const entries = [...bookmarks.values()].sort((a, b) => a.chapter - b.chapter || a.index - b.index);
-  for (const entry of entries) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "bookmark-link";
-    button.textContent = chapterLabel(entry.chapter);
-    const detail = document.createElement("small");
-    detail.textContent = `${entry.note ? `${entry.note.slice(0, 80)} · ` : ""}${entry.quote.slice(0, 80)}`;
-    button.append(detail);
-    button.addEventListener("click", async () => {
-      await loadChapter(entry.chapter);
-      const nodes = [...$("chapterContent").children];
-      const target = nodes[entry.index]?.dataset.quote === entry.quote ? nodes[entry.index] :
-        nodes.find((node) => node.dataset.quote === entry.quote);
-      if (target) {
-        target.scrollIntoView({ behavior: "smooth", block: "center" });
-        target.classList.add("bookmark-target");
-        setTimeout(() => target.classList.remove("bookmark-target"), 2500);
-      } else $("chapterHeading").scrollIntoView({ behavior: "smooth" });
-      closeDrawer();
-    });
-    fragment.append(button);
-  }
-  $("bookmarkCount").textContent = String(entries.length);
-  $("bookmarkList").replaceChildren(fragment);
-  if (!entries.length) $("bookmarkList").textContent = "ยังไม่มีบุ๊กมาร์ก";
+  $("syncStatus").textContent = "ตำแหน่งอ่านและอ่านจบซิงก์แล้ว";
 }
 function chapterLabel(number) {
   return `ตอนที่ ${number}${titles[number]?.title ? ` · ${titles[number].title}` : ""}`;
@@ -193,54 +158,10 @@ async function loadChapter(number, restore = false) {
   if (/^บทที่\s*\d+\s*$/.test(parts[0] || "")) parts.shift();
   if (parts[0] === titles[number]?.line) parts.shift();
   const fragment = document.createDocumentFragment();
-  for (const [index, part] of parts.entries()) {
-    const wrapper = document.createElement("div");
-    wrapper.className = "reading-paragraph";
-    wrapper.dataset.quote = part;
+  for (const part of parts) {
     const paragraph = document.createElement("p");
     paragraph.textContent = part;
-    const tools = document.createElement("div");
-    tools.className = "paragraph-tools";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "bookmark-button";
-    button.setAttribute("aria-label", `บุ๊กมาร์กตอนที่ ${number} ย่อหน้า ${index + 1}`);
-    const key = bookmarkKey(number, index, part);
-    const noteBox = document.createElement("div");
-    function updateBookmark() {
-      const entry = bookmarks.get(key);
-      button.setAttribute("aria-pressed", String(Boolean(entry)));
-      button.textContent = entry ? "★ บุ๊กมาร์กแล้ว · กดเพื่อลบ" : "☆ บันทึกย่อหน้านี้";
-      noteBox.replaceChildren();
-      if (!entry) return;
-      const note = document.createElement("textarea");
-      note.className = "bookmark-note";
-      note.maxLength = 1000;
-      note.placeholder = "เขียนโน้ตสั้น ๆ…";
-      note.setAttribute("aria-label", `โน้ตตอนที่ ${number} ย่อหน้า ${index + 1}`);
-      note.value = entry.note;
-      note.addEventListener("input", () => {
-        entry.note = note.value;
-        saveBookmarks();
-      });
-      const hint = document.createElement("div");
-      hint.className = "note-actions";
-      hint.textContent = "บันทึกอัตโนมัติในเบราว์เซอร์นี้";
-      noteBox.append(note, hint);
-    }
-    button.addEventListener("click", () => {
-      const old = bookmarks.get(key);
-      if (old) {
-        if (old.note && !confirm("ลบบุ๊กมาร์กและโน้ตนี้หรือไม่?")) return;
-        bookmarks.delete(key);
-      } else bookmarks.set(key, { chapter: number, index, quote: part, note: "" });
-      saveBookmarks();
-      updateBookmark();
-    });
-    updateBookmark();
-    tools.append(button);
-    wrapper.append(paragraph, tools, noteBox);
-    fragment.append(wrapper);
+    fragment.append(paragraph);
   }
   $("chapterContent").replaceChildren(fragment);
   current = number;
@@ -324,13 +245,6 @@ fetch("api/chapters.json").then(async (response) => {
   sections = data.sections;
   titles = data.titles || {};
   try {
-    const stored = JSON.parse(saved(storageKey("bookmarks"), "[]"));
-    bookmarks = new Map(Array.isArray(stored) ? stored.filter((entry) =>
-      entry && chapters.includes(entry.chapter) && Number.isInteger(entry.index) && entry.index >= 0 &&
-      typeof entry.quote === "string" && typeof entry.note === "string"
-    ).map((entry) => [bookmarkKey(entry.chapter, entry.index, entry.quote), entry]) : []);
-  } catch { bookmarks = new Map(); }
-  try {
     const stored = JSON.parse(saved(storageKey("read"), "[]"));
     readChapters = new Set(Array.isArray(stored) ? stored.filter((number) => chapters.includes(number)) : []);
   } catch { readChapters = new Set(); }
@@ -338,7 +252,6 @@ fetch("api/chapters.json").then(async (response) => {
   $("bookTitle").textContent = book.replaceAll("_", " ");
   $("toolbarBook").textContent = book.replaceAll("_", " ").toUpperCase();
   updateReadState();
-  renderBookmarks();
   if (!chapters.length) {
     $("chapterHeading").textContent = "ยังไม่มีตอนที่ส่งออก";
     $("chapterIntro").textContent = "รันคำสั่ง export ก่อน แล้วเปิดหน้านี้อีกครั้ง";

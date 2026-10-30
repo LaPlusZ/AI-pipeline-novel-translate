@@ -97,8 +97,6 @@ The command opens `http://127.0.0.1:8765/` in your browser. Use the chapter list
 
 The chapter list supports collapsible section headings. Set the real section ranges in `config/reader_sections.json` when they are known. For example, `{"shadow_slave": [{"title": "บทที่ 1: ชื่อบท", "start": 1, "end": 25}]}` puts episodes 1–25 under that heading; any episodes outside defined ranges appear under "ยังไม่จัดบท". Restart the reader after editing this file.
 
-To bookmark a paragraph, click **☆ บันทึกย่อหน้านี้** below it. Add a short note in the box that appears; it saves as you type. Open **บุ๊กมาร์ก** in the sidebar to see saved passages and jump back to them. Click the bookmark button again to remove it. Bookmarks and notes are stored per book in that browser, including on the hosted reader; they do not sync between devices. If a re-export changes a saved paragraph, its bookmark remains in the list and opens the chapter heading until the original text can be found again.
-
 ## Review and edit translations
 
 To start or retry translation from a local dashboard, run:
@@ -171,7 +169,7 @@ Copy the `database_id` UUID from the output. Then deploy with the D1 binding:
 python -m novel_translator.cli deploy-reader --book-id 3 --worker shadow-slave-thai --sync-database-id YOUR-DATABASE-UUID
 ```
 
-The command runs the additive SQL migration in `cloudflare/migrations/0001_reader_progress.sql` on that D1 database before deploying the Worker script and assets. It writes a generated Wrangler configuration under ignored `data/output/`. Future deployments must include the same `--sync-database-id` to preserve the sync API and binding. The Worker reads the email identity verified by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess) and keeps each email's progress separate. On the first visit, existing read marks and the last position in that browser are copied to D1. Later visits load the server state. Bookmark notes remain in each browser. When the sync API is unavailable, the reader still uses browser storage.
+The command runs the additive SQL migration in `cloudflare/migrations/0001_reader_progress.sql` on that D1 database before deploying the Worker script and assets. It writes a generated Wrangler configuration under ignored `data/output/`. Future deployments must include the same `--sync-database-id` to preserve the sync API and binding. The Worker reads the email identity verified by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess) and keeps each email's progress separate. On the first visit, existing read marks and the last position in that browser are copied to D1. Later visits load the server state. When the sync API is unavailable, the reader still uses browser storage.
 
 ### Pages Direct Upload
 
