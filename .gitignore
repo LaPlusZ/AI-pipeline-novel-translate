@@ -3,6 +3,7 @@
 .deps/
 .pytest_tmp/
 .tmp/
+.wrangler/
 *.egg-info/
 __pycache__/
 .pytest_cache/
