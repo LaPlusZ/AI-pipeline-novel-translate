@@ -1,0 +1,92 @@
+const memory = (id) => document.getElementById(id);
+const memoryForm = memory("memoryForm");
+let selectedOriginal = null;
+
+function memoryData() {
+  return {
+    kind: memory("memoryKind").value,
+    original: memory("memoryOriginal").value.trim(),
+    thai: memory("memoryThai").value.trim(),
+    aliases: memory("memoryKind").value === "character"
+      ? memory("memoryAliases").value.split(",").map((part) => part.trim()).filter(Boolean) : [],
+    approved: memory("memoryApproved").checked
+  };
+}
+function clearMemory() {
+  memoryForm.reset();
+  selectedOriginal = null;
+  memory("memoryOriginal").readOnly = false;
+  memory("memoryExamples").replaceChildren();
+  memory("memoryStatus").textContent = "";
+  memory("aliasesLabel").hidden = false;
+}
+function selectMemory(kind, item) {
+  clearMemory();
+  memory("memoryKind").value = kind;
+  memory("memoryOriginal").value = kind === "character" ? item.name : item.term;
+  memory("memoryThai").value = item.thai;
+  memory("memoryAliases").value = (item.aliases || []).join(", ");
+  memory("memoryApproved").checked = item.approved;
+  memory("memoryOriginal").readOnly = true;
+  selectedOriginal = memory("memoryOriginal").value;
+  memory("aliasesLabel").hidden = kind !== "character";
+}
+async function loadMemory() {
+  const data = await jsonResponse(await fetch("api/memory"));
+  for (const [kind, id] of [["character", "characters"], ["glossary", "glossary"]]) {
+    const list = memory(id);
+    const fragment = document.createDocumentFragment();
+    for (const item of data[id]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "memory-item";
+      button.textContent = `${kind === "character" ? item.name : item.term} → ${item.thai || "—"}${item.approved ? " ✓" : " (รออนุมัติ)"}`;
+      button.addEventListener("click", () => selectMemory(kind, item));
+      fragment.append(button);
+    }
+    list.replaceChildren(fragment);
+  }
+}
+async function sendMemory(path) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(memoryData()) });
+  return jsonResponse(response);
+}
+memory("memoryKind").addEventListener("change", () => {
+  const kind = memory("memoryKind").value;
+  clearMemory();
+  memory("memoryKind").value = kind;
+  memory("aliasesLabel").hidden = kind !== "character";
+});
+memory("memoryNew").addEventListener("click", clearMemory);
+memory("memoryPreview").addEventListener("click", async () => {
+  if (!memoryForm.reportValidity()) return;
+  const output = memory("memoryExamples");
+  output.replaceChildren();
+  try {
+    const data = await sendMemory("api/memory/preview");
+    memory("memoryStatus").textContent = data.note;
+    for (const item of data.examples) {
+      const block = document.createElement("div");
+      block.className = "example";
+      const before = document.createElement("span");
+      before.textContent = item.before;
+      const after = document.createElement("strong");
+      after.textContent = `→ ${item.after}`;
+      block.append(before, after);
+      output.append(block);
+    }
+    if (!data.examples.length && memoryData().kind === "character") output.textContent = "ไม่พบชื่อที่ต้องแทนในคำแปลปัจจุบัน";
+  } catch (error) { memory("memoryStatus").textContent = error.message; }
+});
+memoryForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (selectedOriginal && selectedOriginal !== memory("memoryOriginal").value) return;
+  try {
+    await sendMemory("api/memory");
+    await loadMemory();
+    memory("memoryStatus").textContent = "บันทึกแล้ว · export อีกครั้งเพื่ออัปเดตไฟล์อ่าน";
+    memory("memoryExamples").replaceChildren();
+  } catch (error) { memory("memoryStatus").textContent = error.message; }
+});
+loadMemory().catch((error) => { memory("memoryStatus").textContent = error.message; });

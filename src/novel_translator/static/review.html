@@ -6,6 +6,7 @@
   <title>ตรวจคำแปล · Novel Translator</title>
   <link rel="stylesheet" href="review.css">
   <script src="review.js" defer></script>
+  <script src="memory.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -13,6 +14,22 @@
     <label>เลือกตอน <select id="chapterSelect" aria-label="เลือกตอน"></select></label>
   </header>
   <main>
+    <details class="memory-panel">
+      <summary>ชื่อตัวละครและศัพท์เฉพาะ</summary>
+      <p>เลือกชื่อจากรายการหรือเพิ่มรายการใหม่ ตรวจตัวอย่างก่อนบันทึก แล้ว export อีกครั้งเพื่อปรับชื่อในไฟล์อ่าน</p>
+      <div class="memory-layout">
+        <div><h2>ชื่อตัวละคร</h2><div id="characters"></div><h2>ศัพท์เฉพาะ</h2><div id="glossary"></div></div>
+        <form id="memoryForm">
+          <label>ประเภท <select id="memoryKind"><option value="character">ชื่อตัวละคร</option><option value="glossary">ศัพท์เฉพาะ</option></select></label>
+          <label>ต้นฉบับ <input id="memoryOriginal" required maxlength="255"></label>
+          <label>คำไทย <input id="memoryThai" required maxlength="255"></label>
+          <label id="aliasesLabel">ชื่อเรียกอื่น คั่นด้วยเครื่องหมายจุลภาค <input id="memoryAliases"></label>
+          <label class="approve"><input id="memoryApproved" type="checkbox" checked> อนุมัติ</label>
+          <div class="actions"><button id="memoryPreview" type="button">ดูตัวอย่าง</button><button type="submit">บันทึก</button><button id="memoryNew" type="button">รายการใหม่</button></div>
+          <p id="memoryStatus" role="status"></p><div id="memoryExamples"></div>
+        </form>
+      </div>
+    </details>
     <p class="hint">เทียบต้นฉบับกับคำแปล แล้วกดบันทึกในย่อหน้าที่แก้ ข้อมูลจะเก็บในฐานข้อมูลบนเครื่อง หลังแก้เสร็จให้ export และ deploy ใหม่</p>
     <p id="status" role="status" aria-live="polite"></p>
     <div class="columns" aria-hidden="true"><strong>ต้นฉบับ</strong><strong>คำแปลภาษาไทย</strong></div>

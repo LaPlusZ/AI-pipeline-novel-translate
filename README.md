@@ -109,6 +109,8 @@ It opens `http://127.0.0.1:8766/`. Select an episode, compare each English parag
 
 The editor creates a timestamped SQLite backup under `data/backups/` each time `review` starts. Use **ประวัติ / ย้อนกลับ** beside a paragraph to view prior text and restore one version; restoring creates another history entry. Backups and revision text stay on your computer and are ignored by Git. After editing, run `python -m novel_translator.cli export --book-id 3` to refresh the local reading files. Run `deploy-reader` to export, check, rebuild, and publish an updated protected site when ready.
 
+Open **ชื่อตัวละครและศัพท์เฉพาะ** in the same local editor to review suggested entries or add one. Choose an entry to change its Thai spelling, aliases (characters only), and approval state. **ดูตัวอย่าง** shows up to five paragraphs that character-name normalization would change on export. Approved glossary terms guide later translations, but do not rewrite already translated chapters. Re-export after changing an approved character name. This editor is local and is not copied into the hosted reader.
+
 Migration plan for existing SQLite databases: the next command that opens the database creates the additive `translation_revisions` table through `Base.metadata.create_all`; existing translations remain as they are, and history starts with the first new edit. Before running `review` on an existing database for the first time, copy the SQLite database file to a safe location if you need a pre-migration snapshot. To roll back the code, retain the table and use the previous version of the application; the previous version ignores it. Do not drop the table until its history is no longer needed.
 
 ## Share the reader with selected friends

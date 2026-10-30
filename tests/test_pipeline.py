@@ -163,6 +163,43 @@ def test_review_saves_translation_without_changing_source_and_rejects_stale_edit
         thread.join()
 
 
+def test_review_memory_preview_and_approved_names_apply_on_export(tmp_path):
+    settings, factory = setup(tmp_path)
+    source = tmp_path / "story.txt"
+    source.write_text("Chapter 1\n\nSunny spoke to Moon.", encoding="utf-8")
+    book_id = import_book(factory, source, settings)
+    translate_book(factory, book_id, 1, 1, settings, FakeCloud(), None)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_review_handler(factory, book_id))
+    thread = Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        entry = {"kind": "character", "original": "Sunny", "thai": "ซันนี่",
+                 "aliases": ["ซันนีย์"], "approved": True}
+        def post(path, payload):
+            request = Request(base + path, json.dumps(payload).encode("utf-8"),
+                              {"Content-Type": "application/json"}, method="POST")
+            with urlopen(request) as response:
+                return json.load(response)
+        preview = post("/api/memory/preview", entry)
+        assert preview["examples"][0]["after"] == "ไทย ซันนี่ spoke to Moon."
+        assert post("/api/memory", entry) == {"saved": True}
+        assert post("/api/memory", {"kind": "glossary", "original": "Moon", "thai": "จันทร์",
+                                    "aliases": [], "approved": True}) == {"saved": True}
+        with urlopen(base + "/api/memory") as response:
+            saved = json.load(response)
+        assert saved["characters"][0]["aliases"] == ["ซันนีย์"]
+        assert saved["glossary"][0]["approved"] is True
+        assert "ซันนี่" in export_book(factory, book_id, tmp_path / "out")[0].read_text(encoding="utf-8")
+        with pytest.raises(HTTPError) as error:
+            post("/api/memory", {**entry, "aliases": ["bad\x00alias"]})
+        assert error.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def test_reader_sections_leave_unknown_chapters_unassigned():
     sections = group_chapters([1, 2, 3, 4, 5], [
         {"title": "บทที่ 1", "start": 1, "end": 2},

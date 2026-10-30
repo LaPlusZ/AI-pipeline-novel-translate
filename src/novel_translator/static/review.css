@@ -26,4 +26,16 @@ button:disabled { background: #abb9ad; cursor: default; }
 .revision { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #d6ded4; padding: 8px 0; font-size: 13px; }
 .revision span { min-width: 0; overflow-wrap: anywhere; }
 .revision button { flex: 0 0 auto; background: #6c776c; }
+.memory-panel { border: 1px solid #bdcbbf; border-radius: 10px; padding: 14px 18px; margin-bottom: 24px; background: #fff; }
+.memory-panel summary { cursor: pointer; font-weight: 700; }
+.memory-panel [hidden] { display: none; }
+.memory-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.memory-layout h2 { font-size: 17px; margin-bottom: 8px; }
+.memory-item { display: block; width: 100%; text-align: left; margin: 5px 0; background: #e7eee7; color: #25302b; }
+#memoryForm label { display: block; margin: 10px 0; }
+#memoryForm input:not([type="checkbox"]), #memoryForm select { display: block; width: 100%; margin: 5px 0; padding: 8px; border: 1px solid #bdcbbf; border-radius: 7px; font: inherit; }
+#memoryForm .approve { display: flex; gap: 7px; align-items: center; }
+.example { border-top: 1px solid #d6ded4; padding: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.example strong { display: block; }
+@media (max-width: 720px) { .memory-layout { grid-template-columns: 1fr; } }
 @media (max-width: 720px) { .topbar { align-items: start; flex-direction: column; } .columns { display: none; } .pair { grid-template-columns: 1fr; } .source::before { content: "ต้นฉบับ"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } .translation::before { content: "คำแปลภาษาไทย"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } }

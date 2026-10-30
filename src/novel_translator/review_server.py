@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from novel_translator.db.models import Book, Chapter, Paragraph, TranslationRevision, TranslationRow
+from novel_translator.db.models import Book, Chapter, Character, Glossary, Paragraph, TranslationRevision, TranslationRow
+from novel_translator.memory.names import normalize_names
 
 
 STATIC = Path(__file__).with_name("static")
@@ -50,7 +51,7 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                 return self.respond(403, {"error": "Local browser only"})
             path = urlsplit(self.path).path
             static = {"/": ("review.html", "text/html"), "/review.css": ("review.css", "text/css"),
-                      "/review.js": ("review.js", "text/javascript")}
+                      "/review.js": ("review.js", "text/javascript"), "/memory.js": ("memory.js", "text/javascript")}
             if path in static:
                 name, kind = static[path]
                 return self.respond(200, (STATIC / name).read_bytes(), kind)
@@ -62,6 +63,13 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                     chapters = list(session.scalars(select(Chapter.number).where(Chapter.book_id == book_id)
                                                     .order_by(Chapter.number)))
                     return self.respond(200, {"book": book.title, "chapters": chapters})
+                if path == "/api/memory":
+                    characters = list(session.scalars(select(Character).where(Character.book_id == book_id).order_by(Character.name)))
+                    glossary = list(session.scalars(select(Glossary).where(Glossary.book_id == book_id).order_by(Glossary.term)))
+                    return self.respond(200, {"characters": [
+                        {"name": c.name, "thai": c.thai_name, "aliases": json.loads(c.aliases), "approved": c.approved}
+                        for c in characters], "glossary": [
+                        {"term": g.term, "thai": g.thai, "approved": g.approved} for g in glossary]})
                 if match := CHAPTER_PATH.fullmatch(path):
                     number = int(match.group(1))
                     chapter = session.scalar(select(Chapter).where(Chapter.book_id == book_id, Chapter.number == number))
@@ -91,7 +99,7 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
             path = urlsplit(self.path).path
             restore = RESTORE_PATH.fullmatch(path)
             match = restore or SAVE_PATH.fullmatch(path)
-            if match is None:
+            if match is None and path not in ("/api/memory", "/api/memory/preview"):
                 return self.respond(404, {"error": "Not found"})
             origin = self.headers.get("Origin")
             host = self.headers.get("Host")
@@ -109,6 +117,8 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                 data = json.loads(self.rfile.read(size))
             except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "Invalid request"})
+            if path in ("/api/memory", "/api/memory/preview"):
+                return self.memory_request(path, data)
             if not isinstance(data, dict) or not isinstance(data.get("expected"), str) or (
                 restore is None and not isinstance(data.get("text"), str)
             ):
@@ -140,6 +150,55 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                                                     new_text=text, created_at=datetime.now(timezone.utc).isoformat()))
                     row.text = text
             self.respond(200, {"text": text})
+
+        def memory_request(self, path: str, data: dict):
+            if not isinstance(data, dict):
+                return self.respond(400, {"error": "Invalid entry"})
+            kind = data.get("kind")
+            original = data.get("original")
+            thai = data.get("thai")
+            aliases = data.get("aliases", [])
+            approved = data.get("approved")
+            if (kind not in ("character", "glossary") or not isinstance(original, str)
+                    or not isinstance(thai, str) or type(approved) is not bool
+                    or not 0 < len(original.strip()) <= 255 or not 0 < len(thai.strip()) <= 255
+                    or "\x00" in original + thai or not isinstance(aliases, list)
+                    or any(not isinstance(a, str) or not a.strip() or len(a) > 255 or "\x00" in a for a in aliases)
+                    or len(aliases) > 30 or (kind == "glossary" and aliases)):
+                return self.respond(400, {"error": "Check name, Thai spelling, and aliases"})
+            original, thai = original.strip(), thai.strip()
+            aliases = list(dict.fromkeys(a.strip() for a in aliases))
+            if path == "/api/memory/preview":
+                if kind == "glossary":
+                    return self.respond(200, {"examples": [], "note": "ศัพท์เฉพาะมีผลกับการแปลครั้งถัดไป ไม่เปลี่ยนไฟล์ที่ส่งออกแล้ว"})
+                candidate = Character(name=original, thai_name=thai, aliases=json.dumps(aliases, ensure_ascii=False),
+                                      approved=approved, book_id=book_id, source_chapter=1)
+                examples = []
+                with factory() as session:
+                    rows = session.scalars(select(TranslationRow.text).join(Paragraph).join(Chapter).where(
+                        Chapter.book_id == book_id).order_by(Chapter.number, Paragraph.number))
+                    for before in rows:
+                        after = normalize_names(before, [candidate])
+                        if before != after:
+                            examples.append({"before": before[:300], "after": after[:300]})
+                            if len(examples) == 5:
+                                break
+                return self.respond(200, {"examples": examples,
+                                          "note": "ตัวอย่างไม่เกิน 5 ย่อหน้า; การ export จะใช้กฎเดียวกัน"})
+            with factory.begin() as session:
+                if kind == "character":
+                    row = session.scalar(select(Character).where(Character.book_id == book_id, Character.name == original))
+                    if row is None:
+                        row = Character(book_id=book_id, name=original, source_chapter=1)
+                        session.add(row)
+                    row.thai_name, row.aliases, row.approved = thai, json.dumps(aliases, ensure_ascii=False), approved
+                else:
+                    row = session.scalar(select(Glossary).where(Glossary.book_id == book_id, Glossary.term == original))
+                    if row is None:
+                        row = Glossary(book_id=book_id, term=original, source_chapter=1)
+                        session.add(row)
+                    row.thai, row.approved = thai, approved
+            self.respond(200, {"saved": True})
 
     return ReviewHandler
 
