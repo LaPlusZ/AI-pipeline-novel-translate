@@ -99,6 +99,14 @@ The chapter list supports collapsible section headings. Set the real section ran
 
 ## Review and edit translations
 
+To start or retry translation from a local dashboard, run:
+
+```powershell
+python -m novel_translator.cli dashboard --book-id 3
+```
+
+Open `http://127.0.0.1:8767/`, select the first and last episode, and click **เริ่มแปลช่วงนี้**. The page refreshes progress for the latest selected range every two seconds, shows failed chunks and recorded token usage, and offers **ลองงานที่ล้มเหลวอีกครั้ง** after a failed job. Keep the terminal open while translation runs. The dashboard uses the same model settings and pipeline as the CLI; its default checkbox skips optional Ollama extraction and summaries. It runs only on your computer, and its controls are not included in the hosted reader.
+
 Open the local side-by-side editor for a translated book:
 
 ```powershell

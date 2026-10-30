@@ -3,6 +3,7 @@ from http.server import ThreadingHTTPServer
 import json
 import sqlite3
 from threading import Thread
+from time import sleep
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -11,6 +12,7 @@ from ebooklib import epub
 from sqlalchemy import select
 
 from novel_translator import cli
+from novel_translator.dashboard_server import make_dashboard_handler
 from novel_translator.config import Settings
 from novel_translator.db.models import Chapter, ChapterSummary, Character, Chunk, Glossary, Paragraph, TranslationRevision, TranslationRow
 from novel_translator.db.session import session_factory
@@ -194,6 +196,82 @@ def test_review_memory_preview_and_approved_names_apply_on_export(tmp_path):
         with pytest.raises(HTTPError) as error:
             post("/api/memory", {**entry, "aliases": ["bad\x00alias"]})
         assert error.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_dashboard_starts_translation_and_reports_progress_without_live_provider(tmp_path):
+    settings, factory = setup(tmp_path)
+    source = tmp_path / "story.txt"
+    source.write_text("Chapter 1\n\nHello world.", encoding="utf-8")
+    book_id = import_book(factory, source, settings)
+    cloud = FakeCloud()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_dashboard_handler(
+        factory, book_id, settings, lambda cloud_only: (cloud, None)))
+    thread = Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        payload = json.dumps({"start": 1, "end": 1, "cloud_only": True}).encode()
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(base + "/api/dashboard/start", json.dumps({"start": True, "end": 1,
+                "cloud_only": True}).encode(), {"Content-Type": "application/json"}, method="POST"))
+        assert error.value.code == 400
+        with urlopen(Request(base + "/api/dashboard/start", payload,
+                             {"Content-Type": "application/json"}, method="POST")) as response:
+            assert response.status == 202
+        for _ in range(50):
+            with urlopen(base + "/api/dashboard") as response:
+                state = json.load(response)
+            if not state["running"]:
+                break
+            sleep(0.02)
+        assert state["chunks"]["completed"] == 1
+        assert state["last_job"]["status"] == "completed"
+        assert state["input_tokens"] == 10
+        assert cloud.calls == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_dashboard_retry_resumes_failed_job(tmp_path):
+    settings, factory = setup(tmp_path)
+    source = tmp_path / "story.txt"
+    source.write_text("Chapter 1\n\nHello world.", encoding="utf-8")
+    book_id = import_book(factory, source, settings)
+    class BrokenCloud(FakeCloud):
+        def translate(self, context):
+            raise RuntimeError("fake outage")
+    use_broken = [True]
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_dashboard_handler(
+        factory, book_id, settings, lambda cloud_only: (BrokenCloud() if use_broken[0] else FakeCloud(), None)))
+    thread = Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        def post(path, payload):
+            with urlopen(Request(base + path, json.dumps(payload).encode(),
+                                 {"Content-Type": "application/json"}, method="POST")) as response:
+                assert response.status == 202
+        def settled():
+            for _ in range(100):
+                with urlopen(base + "/api/dashboard") as response:
+                    state = json.load(response)
+                if not state["running"]:
+                    return state
+                sleep(0.02)
+            pytest.fail("dashboard job did not finish")
+        post("/api/dashboard/start", {"start": 1, "end": 1, "cloud_only": True})
+        assert settled()["last_job"]["status"] == "failed"
+        use_broken[0] = False
+        post("/api/dashboard/retry", {})
+        state = settled()
+        assert state["last_job"]["status"] == "completed"
+        assert state["chunks"]["completed"] == 1
     finally:
         server.shutdown()
         server.server_close()

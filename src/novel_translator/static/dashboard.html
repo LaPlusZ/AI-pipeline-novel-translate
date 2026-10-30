@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ควบคุมการแปล · Novel Translator</title>
+  <link rel="stylesheet" href="dashboard.css"><script src="dashboard.js" defer></script>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">NOVEL TRANSLATOR</p>
+    <h1>ควบคุมการแปล</h1><p id="book">กำลังโหลด…</p>
+    <section class="card">
+      <h2>เริ่มแปล</h2>
+      <form id="startForm">
+        <label>เริ่มตอน <input id="start" type="number" min="1" required></label>
+        <label>ถึงตอน <input id="end" type="number" min="1" required></label>
+        <label class="check"><input id="cloudOnly" type="checkbox" checked> ใช้โมเดลแปลอย่างเดียว (ไม่ใช้ Ollama เสริม)</label>
+        <button id="startButton" type="submit">เริ่มแปลช่วงนี้</button>
+      </form>
+      <p>ตอนที่แปลเสร็จแล้วจะถูกข้าม หากช่วงที่เลือกเคยแปลด้วยโมเดลคนละตัว ระบบจะแจ้งข้อผิดพลาด</p>
+    </section>
+    <section class="card">
+      <h2>ความคืบหน้า</h2><p id="state" role="status">—</p>
+      <progress id="progress" max="1" value="0"></progress><p id="counts">—</p>
+      <p id="lastJob">—</p><p id="usage">—</p>
+      <button id="retryButton" type="button" disabled>ลองงานที่ล้มเหลวอีกครั้ง</button>
+      <p id="error" role="alert"></p>
+    </section>
+    <section class="card"><h2>รายการที่ล้มเหลว</h2><div id="failed">ไม่มี</div></section>
+  </main>
+</body>
+</html>

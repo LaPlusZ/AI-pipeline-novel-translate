@@ -7,6 +7,7 @@ import subprocess
 import typer
 
 from novel_translator.config import load_settings
+from novel_translator.dashboard_server import serve_dashboard
 from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book
 from novel_translator.export.qa import check_export
@@ -97,6 +98,17 @@ def read(path: Path = Path("data/output/shadow_slave"), port: int = 8765):
 def review(book_id: int = typer.Option(...), port: int = 8766):
     """Compare source and translation, then edit saved paragraphs locally."""
     serve_review(session_factory(load_settings().database_url), book_id, port)
+
+
+@app.command()
+def dashboard(book_id: int = typer.Option(...), port: int = 8767):
+    """Open a local dashboard to translate and retry chapter ranges."""
+    settings = load_settings()
+    def providers(cloud_only: bool):
+        cloud = CloudClient(settings.cloud_api_key, settings.cloud_model, settings.cloud_base_url)
+        local = None if cloud_only else LocalClient(settings.ollama_host, settings.ollama_model)
+        return cloud, local
+    serve_dashboard(session_factory(settings.database_url), book_id, settings, providers, port)
 
 
 @app.command("build-reader")

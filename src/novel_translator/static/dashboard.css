@@ -1,0 +1,11 @@
+:root { font-family: "Leelawadee UI", Tahoma, sans-serif; color: #25302b; background: #f7f5ef; }
+* { box-sizing: border-box; } body { margin: 0; } main { max-width: 900px; padding: 32px 22px 80px; margin: auto; }
+.eyebrow { color: #52755d; font-size: 11px; font-weight: bold; letter-spacing: .15em; } h1 { font-size: 36px; margin: 8px 0; }
+.card { background: white; border: 1px solid #d6ded4; border-radius: 12px; padding: 22px; margin: 20px 0; }
+h2 { margin-top: 0; font-size: 21px; } form { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; }
+label { display: grid; gap: 6px; font-weight: bold; } label.check { display: flex; align-items: center; width: 100%; font-weight: normal; }
+input[type="number"] { width: 110px; padding: 9px; border: 1px solid #a5b5a8; border-radius: 7px; font: inherit; }
+button { padding: 10px 16px; border: 0; border-radius: 7px; background: #52755d; color: white; cursor: pointer; font: inherit; }
+button:disabled { background: #a7b6a9; cursor: default; } button:focus-visible, input:focus-visible { outline: 2px solid #52755d; outline-offset: 2px; }
+progress { display: block; width: 100%; height: 18px; accent-color: #52755d; }
+#error { color: #a33b35; white-space: pre-wrap; overflow-wrap: anywhere; } .failure { border-top: 1px solid #d6ded4; padding: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
