@@ -1,6 +1,7 @@
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 import json
+import sqlite3
 from threading import Thread
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -11,7 +12,7 @@ from sqlalchemy import select
 
 from novel_translator import cli
 from novel_translator.config import Settings
-from novel_translator.db.models import Chapter, ChapterSummary, Character, Chunk, Glossary, Paragraph, TranslationRow
+from novel_translator.db.models import Chapter, ChapterSummary, Character, Chunk, Glossary, Paragraph, TranslationRevision, TranslationRow
 from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book
 from novel_translator.export.qa import check_export
@@ -24,7 +25,7 @@ from novel_translator.memory.names import approve_name, normalize_names
 from novel_translator.pipeline.orchestrator import import_book, resume_book, translate_book
 from novel_translator.pipeline.validator import validate
 from novel_translator.reader_server import build_reader_site, chapter_index, group_chapters, make_handler
-from novel_translator.review_server import make_review_handler
+from novel_translator.review_server import backup_database, make_review_handler
 from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
 
 
@@ -121,6 +122,23 @@ def test_review_saves_translation_without_changing_source_and_rejects_stale_edit
         request = Request(url, body, {"Content-Type": "application/json"}, method="POST")
         with urlopen(request) as response:
             assert json.load(response)["text"] == "เช้าที่เงียบสงบ"
+        with urlopen(url) as response:
+            revisions = json.load(response)["revisions"]
+        assert revisions[0]["previous"] == "ไทย A quiet morning."
+        backup = backup_database(factory, tmp_path / "backups")
+        assert backup.is_file()
+        with sqlite3.connect(backup) as snapshot:
+            assert snapshot.execute("SELECT text FROM translations").fetchone()[0] == "เช้าที่เงียบสงบ"
+        restored = Request(url + "/restore", json.dumps({
+            "revision_id": revisions[0]["id"], "expected": "เช้าที่เงียบสงบ"}).encode(),
+            {"Content-Type": "application/json"}, method="POST")
+        with urlopen(restored) as response:
+            assert json.load(response)["text"] == "ไทย A quiet morning."
+        with factory() as session:
+            assert session.query(TranslationRevision).count() == 2
+        with urlopen(Request(url, json.dumps({"text": "เช้าที่เงียบสงบ", "expected": "ไทย A quiet morning."}).encode(),
+                             {"Content-Type": "application/json"}, method="POST")):
+            pass
         with factory() as session:
             assert session.get(Paragraph, paragraph["id"]).text == "A quiet morning."
         exported = export_book(factory, book_id, tmp_path / "out")

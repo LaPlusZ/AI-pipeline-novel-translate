@@ -10,6 +10,7 @@ __pycache__/
 *.db
 data/input/*
 data/output/*
+data/backups/
 !data/input/.gitkeep
 !data/input/sample.txt
 !data/output/.gitkeep

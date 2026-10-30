@@ -22,4 +22,8 @@ button { padding: 8px 18px; border: 0; border-radius: 7px; background: #52755d; 
 button:disabled { background: #abb9ad; cursor: default; }
 .note { color: #58675c; font-size: 13px; }
 .note.error { color: #a33b35; }
+.history { margin-top: 8px; }
+.revision { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #d6ded4; padding: 8px 0; font-size: 13px; }
+.revision span { min-width: 0; overflow-wrap: anywhere; }
+.revision button { flex: 0 0 auto; background: #6c776c; }
 @media (max-width: 720px) { .topbar { align-items: start; flex-direction: column; } .columns { display: none; } .pair { grid-template-columns: 1fr; } .source::before { content: "ต้นฉบับ"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } .translation::before { content: "คำแปลภาษาไทย"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } }

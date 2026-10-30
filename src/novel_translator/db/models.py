@@ -59,6 +59,15 @@ class TranslationRow(Base):
     text: Mapped[str] = mapped_column(Text)
 
 
+class TranslationRevision(Base):
+    __tablename__ = "translation_revisions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paragraph_id: Mapped[int] = mapped_column(ForeignKey("paragraphs.id"))
+    previous_text: Mapped[str] = mapped_column(Text)
+    new_text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(String(40))
+
+
 class Character(Base):
     __tablename__ = "characters"
     __table_args__ = (UniqueConstraint("book_id", "name"),)

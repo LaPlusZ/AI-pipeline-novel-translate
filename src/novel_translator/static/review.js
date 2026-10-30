@@ -44,6 +44,51 @@ async function loadChapter(number) {
       button.disabled = item.translation === null;
       const note = document.createElement("span");
       note.className = "note";
+      const historyButton = document.createElement("button");
+      historyButton.type = "button";
+      historyButton.textContent = "ประวัติ / ย้อนกลับ";
+      historyButton.disabled = item.translation === null;
+      const history = document.createElement("div");
+      history.className = "history";
+      historyButton.addEventListener("click", async () => {
+        if (history.childNodes.length) { history.replaceChildren(); return; }
+        try {
+          const data = await jsonResponse(await fetch(`api/review/${number}/${item.id}`));
+          if (!data.revisions.length) { history.textContent = "ยังไม่มีประวัติการแก้"; return; }
+          for (const revision of data.revisions) {
+            const entry = document.createElement("div");
+            entry.className = "revision";
+            const label = document.createElement("span");
+            label.textContent = `${new Date(revision.at).toLocaleString("th-TH")} · ${revision.previous.slice(0, 90)}`;
+            const restore = document.createElement("button");
+            restore.type = "button";
+            restore.textContent = "คืนข้อความนี้";
+            restore.addEventListener("click", async () => {
+              if (field.value !== item.translation && !confirm("ข้อความที่ยังไม่ได้บันทึกจะหายไป ย้อนกลับหรือไม่?")) return;
+              saving++;
+              restore.disabled = true;
+              try {
+                const result = await jsonResponse(await fetch(`api/review/${number}/${item.id}/restore`, {
+                  method: "POST", headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ revision_id: revision.id, expected: item.translation })
+                }));
+                item.translation = result.text;
+                field.value = result.text;
+                field.dataset.saved = result.text;
+                button.disabled = true;
+                note.textContent = "คืนข้อความแล้ว";
+                note.classList.remove("error");
+                history.replaceChildren();
+              } catch (error) {
+                note.textContent = error.message;
+                note.classList.add("error");
+              } finally { saving--; restore.disabled = false; }
+            });
+            entry.append(label, restore);
+            history.append(entry);
+          }
+        } catch (error) { history.textContent = error.message; }
+      });
       field.addEventListener("input", () => {
         button.disabled = item.translation === null || field.value === item.translation;
         note.textContent = field.value === item.translation ? "" : "ยังไม่ได้บันทึก";
@@ -73,8 +118,8 @@ async function loadChapter(number) {
           button.disabled = field.value === item.translation;
         }
       });
-      actions.append(button, note);
-      translation.append(field, actions);
+      actions.append(button, historyButton, note);
+      translation.append(field, actions, history);
       pair.append(source, translation);
       fragment.append(pair);
     }

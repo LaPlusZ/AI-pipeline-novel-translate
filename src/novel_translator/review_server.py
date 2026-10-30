@@ -2,7 +2,9 @@
 
 import json
 import re
+import sqlite3
 import webbrowser
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -10,12 +12,24 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from novel_translator.db.models import Book, Chapter, Paragraph, TranslationRow
+from novel_translator.db.models import Book, Chapter, Paragraph, TranslationRevision, TranslationRow
 
 
 STATIC = Path(__file__).with_name("static")
 CHAPTER_PATH = re.compile(r"/api/review/(\d+)")
 SAVE_PATH = re.compile(r"/api/review/(\d+)/(\d+)")
+RESTORE_PATH = re.compile(r"/api/review/(\d+)/(\d+)/restore")
+
+
+def backup_database(factory: sessionmaker[Session], output: Path = Path("data/backups")) -> Path:
+    url = factory.kw["bind"].url
+    if url.get_backend_name() != "sqlite" or not url.database or url.database == ":memory:":
+        raise ValueError("Automatic review backups require a file-based SQLite database")
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / f"{Path(url.database).stem}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S-%f}.sqlite3"
+    with sqlite3.connect(url.database) as source, sqlite3.connect(path) as target:
+        source.backup(target)
+    return path
 
 
 def make_review_handler(factory: sessionmaker[Session], book_id: int):
@@ -60,11 +74,23 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                         {"id": paragraph.id, "source": paragraph.text,
                          "translation": translation.text if translation else None}
                         for paragraph, translation in rows]})
+                if match := SAVE_PATH.fullmatch(path):
+                    number, paragraph_id = map(int, match.groups())
+                    exists = session.scalar(select(Paragraph.id).join(Chapter).where(
+                        Chapter.book_id == book_id, Chapter.number == number, Paragraph.id == paragraph_id))
+                    if exists is None:
+                        return self.respond(404, {"error": "Paragraph not found"})
+                    revisions = list(session.scalars(select(TranslationRevision).where(
+                        TranslationRevision.paragraph_id == paragraph_id).order_by(TranslationRevision.id.desc())))
+                    return self.respond(200, {"revisions": [
+                        {"id": revision.id, "previous": revision.previous_text,
+                         "new": revision.new_text, "at": revision.created_at} for revision in revisions]})
             self.respond(404, {"error": "Not found"})
 
         def do_POST(self):
             path = urlsplit(self.path).path
-            match = SAVE_PATH.fullmatch(path)
+            restore = RESTORE_PATH.fullmatch(path)
+            match = restore or SAVE_PATH.fullmatch(path)
             if match is None:
                 return self.respond(404, {"error": "Not found"})
             origin = self.headers.get("Origin")
@@ -83,11 +109,10 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                 data = json.loads(self.rfile.read(size))
             except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "Invalid request"})
-            if not isinstance(data, dict) or not isinstance(data.get("text"), str) or not isinstance(data.get("expected"), str):
+            if not isinstance(data, dict) or not isinstance(data.get("expected"), str) or (
+                restore is None and not isinstance(data.get("text"), str)
+            ):
                 return self.respond(400, {"error": "Text and expected translation required"})
-            text = data["text"].strip()
-            if not text or len(text) > 50_000 or "\x00" in text:
-                return self.respond(400, {"error": "Translation must contain 1–50,000 characters"})
             with factory.begin() as session:
                 row = session.execute(select(TranslationRow).join(Paragraph)
                                       .join(Chapter, Paragraph.chapter_id == Chapter.id)
@@ -97,7 +122,23 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                     return self.respond(404, {"error": "Translated paragraph not found"})
                 if row.text != data["expected"]:
                     return self.respond(409, {"error": "Translation changed elsewhere; reload this chapter"})
-                row.text = text
+                if restore:
+                    revision_id = data.get("revision_id")
+                    if type(revision_id) is not int:
+                        return self.respond(400, {"error": "Revision ID required"})
+                    revision = session.scalar(select(TranslationRevision).where(
+                        TranslationRevision.id == revision_id, TranslationRevision.paragraph_id == row.paragraph_id))
+                    if revision is None:
+                        return self.respond(404, {"error": "Revision not found"})
+                    text = revision.previous_text
+                else:
+                    text = data["text"].strip()
+                if not text or len(text) > 50_000 or "\x00" in text:
+                    return self.respond(400, {"error": "Translation must contain 1–50,000 characters"})
+                if text != row.text:
+                    session.add(TranslationRevision(paragraph_id=row.paragraph_id, previous_text=row.text,
+                                                    new_text=text, created_at=datetime.now(timezone.utc).isoformat()))
+                    row.text = text
             self.respond(200, {"text": text})
 
     return ReviewHandler
@@ -107,6 +148,8 @@ def serve_review(factory: sessionmaker[Session], book_id: int, port: int = 8766)
     with factory() as session:
         if session.get(Book, book_id) is None:
             raise ValueError(f"Unknown book ID {book_id}")
+    backup = backup_database(factory)
+    print(f"Database backup: {backup}")
     with ThreadingHTTPServer(("127.0.0.1", port), make_review_handler(factory, book_id)) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"Translation review: {url} (Ctrl+C to stop)")
