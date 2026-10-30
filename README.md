@@ -97,6 +97,8 @@ The command opens `http://127.0.0.1:8765/` in your browser. Use the chapter list
 
 The chapter list supports collapsible section headings. Set the real section ranges in `config/reader_sections.json` when they are known. For example, `{"shadow_slave": [{"title": "บทที่ 1: ชื่อบท", "start": 1, "end": 25}]}` puts episodes 1–25 under that heading; any episodes outside defined ranges appear under "ยังไม่จัดบท". Restart the reader after editing this file.
 
+To bookmark a paragraph, click **☆ บันทึกย่อหน้านี้** below it. Add a short note in the box that appears; it saves as you type. Open **บุ๊กมาร์ก** in the sidebar to see saved passages and jump back to them. Click the bookmark button again to remove it. Bookmarks and notes are stored per book in that browser, including on the hosted reader; they do not sync between devices. If a re-export changes a saved paragraph, its bookmark remains in the list and opens the chapter heading until the original text can be found again.
+
 ## Review and edit translations
 
 To start or retry translation from a local dashboard, run:
