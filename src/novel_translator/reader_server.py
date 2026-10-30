@@ -42,7 +42,16 @@ def chapter_numbers(folder: Path) -> list[int]:
 def chapter_index(folder: Path, sections_path: Path = SECTIONS) -> dict:
     definitions = json.loads(sections_path.read_text(encoding="utf-8")).get(folder.name, []) if sections_path.exists() else []
     numbers = chapter_numbers(folder)
-    return {"book": folder.name, "chapters": numbers, "sections": group_chapters(numbers, definitions)}
+    titles = {}
+    for number in numbers:
+        with (folder / f"chapter_{number:04d}.txt").open(encoding="utf-8-sig") as chapter:
+            lines = (line.strip() for _, line in zip(range(8), chapter))
+            first = next((line for line in lines if line and not re.fullmatch(r"บทที่\s*\d+", line)), "")
+        title = re.split(r":\s*|\s+[—–-]\s+", first)[-1].strip()
+        if (len(first) <= 200 and title != first
+                and re.search(rf"บทที่\s*{number}(?!\d)", first)):
+            titles[str(number)] = {"title": title, "line": first}
+    return {"book": folder.name, "chapters": numbers, "sections": group_chapters(numbers, definitions), "titles": titles}
 
 
 def build_reader_site(folder: Path, output: Path = Path("data/output/reader_site")) -> int:

@@ -23,7 +23,7 @@ from novel_translator.memory.context import build_context
 from novel_translator.memory.names import approve_name, normalize_names
 from novel_translator.pipeline.orchestrator import import_book, resume_book, translate_book
 from novel_translator.pipeline.validator import validate
-from novel_translator.reader_server import build_reader_site, group_chapters, make_handler
+from novel_translator.reader_server import build_reader_site, chapter_index, group_chapters, make_handler
 from novel_translator.review_server import make_review_handler
 from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
 
@@ -86,7 +86,8 @@ def test_reader_serves_exported_chapters_only(tmp_path):
         base = f"http://127.0.0.1:{server.server_port}"
         with urlopen(base + "/api/chapters.json") as response:
             assert json.load(response) == {"book": tmp_path.name, "chapters": [2],
-                                           "sections": [{"id": "unassigned", "title": "ยังไม่จัดบท", "chapters": [2]}]}
+                                           "sections": [{"id": "unassigned", "title": "ยังไม่จัดบท", "chapters": [2]}],
+                                           "titles": {}}
         with urlopen(base + "/api/chapter/2.txt") as response:
             assert response.read().decode("utf-8").replace("\r\n", "\n") == "บทที่ 2\n\nเนื้อหา"
         with urlopen(base + "/") as response:
@@ -156,6 +157,16 @@ def test_reader_sections_leave_unknown_chapters_unassigned():
                                {"title": "บทที่ 2", "start": 2, "end": 3}])
     with pytest.raises(ValueError, match="numbers without quotes"):
         group_chapters([1], [{"title": "บทที่ 1", "start": "1", "end": "95"}])
+
+
+def test_reader_index_extracts_exported_episode_title(tmp_path):
+    (tmp_path / "chapter_0001.txt").write_text(
+        "บทที่ 1\n\nทาสเงา บทที่ 1 - บทที่ 1 - 1: ฝันร้ายเริ่มต้น\n\nเนื้อเรื่อง", encoding="utf-8")
+    (tmp_path / "chapter_0002.txt").write_text("บทที่ 2\n\nบทสนทนา: สวัสดี", encoding="utf-8")
+    (tmp_path / "chapter_0003.txt").write_text("บทที่ 3\n\nทาสเงา บทที่ 3 — ข้ามสะพาน", encoding="utf-8")
+    assert chapter_index(tmp_path)["titles"] == {
+        "1": {"title": "ฝันร้ายเริ่มต้น", "line": "ทาสเงา บทที่ 1 - บทที่ 1 - 1: ฝันร้ายเริ่มต้น"},
+        "3": {"title": "ข้ามสะพาน", "line": "ทาสเงา บทที่ 3 — ข้ามสะพาน"}}
 
 
 def test_build_reader_site_contains_only_exported_chapters(tmp_path):
