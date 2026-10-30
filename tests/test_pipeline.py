@@ -13,6 +13,7 @@ from novel_translator.config import Settings
 from novel_translator.db.models import Chapter, ChapterSummary, Character, Chunk, Glossary, Paragraph, TranslationRow
 from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book
+from novel_translator.export.qa import check_export
 from novel_translator.ingestion.chunker import chunk_paragraphs
 from novel_translator.ingestion.parsers import parse_document, parse_input
 from novel_translator.ingestion.shadowslave import parse_chapter, scrape_chapters
@@ -127,6 +128,29 @@ def test_build_reader_site_contains_only_exported_chapters(tmp_path):
     assert build_reader_site(chapters, site) == 1
     assert not (site / "api/chapter/2.txt").exists()
     assert (site / "api/chapter/3.txt").read_text(encoding="utf-8") == "ใหม่"
+
+
+def test_check_export_reports_missing_english_and_name_variants(tmp_path):
+    settings, factory = setup(tmp_path)
+    source = tmp_path / "serial"
+    source.mkdir()
+    (source / "chapter_0001.txt").write_text("Chapter 1\n\nSunny arrived.", encoding="utf-8")
+    (source / "chapter_0002.txt").write_text("Chapter 2\n\nAnother day.", encoding="utf-8")
+    book_id = import_book(factory, source, settings)
+    with factory.begin() as session:
+        approve_name(session, book_id, "Sunny", "ซันนี่", ["ซันนีย์"])
+    output = tmp_path / "output" / "serial"
+    output.mkdir(parents=True)
+    (output / "chapter_0001.txt").write_text(
+        "บทที่ 1\n\nซันนี่มองเขา\n\nซันนีย์เดินไป\n\nThe hero waited at the station and looked around.",
+        encoding="utf-8")
+    (output / "chapter_0003.txt").write_text("ตอนเกิน", encoding="utf-8")
+    issues = check_export(factory, book_id, output)
+    assert "chapter 2: missing export" in issues
+    assert f"chapter 3: not in book {book_id}" in issues
+    assert "chapter 1 line 5: name spelling for 'Sunny'; use 'ซันนี่'" in issues
+    assert "chapter 1 line 7: English-only text (review translation)" in issues
+    assert len(issues) == 4
 
 
 def test_episode_folder_import_and_append(tmp_path):

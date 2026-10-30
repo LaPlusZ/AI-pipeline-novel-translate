@@ -5,6 +5,7 @@ import typer
 from novel_translator.config import load_settings
 from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book
+from novel_translator.export.qa import check_export
 from novel_translator.ingestion.shadowslave import scrape_chapters
 from novel_translator.llm.clients import CloudClient, LocalClient
 from novel_translator.memory.names import approve_name
@@ -92,6 +93,17 @@ def build_reader(path: Path = Path("data/output/shadow_slave"), output: Path = P
     """Build a static reader folder for private hosting."""
     count = build_reader_site(path, output)
     typer.echo(f"Built {count} chapters in {output}")
+
+
+@app.command("check-reader")
+def check_reader(book_id: int = typer.Option(...), path: Path = Path("data/output/shadow_slave")):
+    """Review exported chapters before publishing."""
+    issues = check_export(session_factory(load_settings().database_url), book_id, path)
+    for issue in issues:
+        typer.echo(issue)
+    typer.echo(f"Reader check: {len(issues)} issue(s)")
+    if issues:
+        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":

@@ -99,7 +99,15 @@ The chapter list supports collapsible section headings. Set the real section ran
 
 ## Share the reader with selected friends
 
-Build a static site from the exported TXT files. This does not use SQLite, Ollama, or a translation API while friends read:
+Check the exported chapters before building the site:
+
+```powershell
+python -m novel_translator.cli check-reader --book-id 3 --path data/output/shadow_slave
+```
+
+This compares the exported chapter files with the book's chapters in SQLite, flags approved character-name variants, and points out lines with at least eight English words and no Thai letters. Each finding includes a chapter and line number; the command exits with code 1 when it finds anything. English findings are prompts for human review, not proof of a bad translation. Approve known name variants and re-export to apply them; edit/retranslate genuine prose issues before publishing.
+
+Then build a static site from the exported TXT files. This does not use SQLite, Ollama, or a translation API while friends read:
 
 ```powershell
 python -m novel_translator.cli build-reader --path data/output/shadow_slave
