@@ -7,6 +7,11 @@ let bookmarks = new Map();
 let current = null;
 let book = "";
 let scrollTimer;
+let syncTimer;
+let syncAvailable = false;
+let syncPending = [];
+let syncFlushing = false;
+let remotePosition = null;
 const openGroups = new Map();
 
 function saved(key, fallback) {
@@ -16,6 +21,65 @@ function remember(key, value) {
   try { localStorage.setItem(key, String(value)); } catch { /* private mode */ }
 }
 function storageKey(part) { return `novel-reader:${book}:${part}`; }
+async function syncRequest(method, data) {
+  const response = await fetch(`/api/sync${method === "GET" ? `?book=${encodeURIComponent(book)}` : ""}`,
+    method === "GET" ? undefined : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ book, ...data }) });
+  if (!response.ok) throw new Error(`sync ${response.status}`);
+  return response.json();
+}
+async function flushSync() {
+  if (!syncAvailable || syncFlushing) return;
+  syncFlushing = true;
+  try {
+    while (syncPending.length) {
+      await syncRequest("POST", syncPending[0]);
+      syncPending.shift();
+      remember(storageKey("sync-pending"), JSON.stringify(syncPending));
+    }
+    $("syncStatus").textContent = "ตำแหน่งอ่านและอ่านจบซิงก์แล้ว · โน้ตอยู่ในเบราว์เซอร์นี้";
+  } catch {
+    $("syncStatus").textContent = "รอซิงก์เมื่อเชื่อมต่อได้";
+  } finally { syncFlushing = false; }
+}
+function queueSync(data) {
+  if (!syncAvailable) return;
+  if (data.type === "position") syncPending = syncPending.filter((item, index) =>
+    (syncFlushing && index === 0) || item.type !== "position");
+  syncPending.push(data);
+  remember(storageKey("sync-pending"), JSON.stringify(syncPending));
+  flushSync();
+}
+async function initializeSync() {
+  let remote;
+  try { remote = await syncRequest("GET"); }
+  catch { return; }
+  syncAvailable = true;
+  setInterval(flushSync, 10000);
+  try {
+    const pending = JSON.parse(saved(storageKey("sync-pending"), "[]"));
+    syncPending = Array.isArray(pending) ? pending.filter((item) => item && ["position", "read"].includes(item.type)) : [];
+  } catch { syncPending = []; }
+  if (!remote.initialized) {
+    const previous = Number(saved(storageKey("chapter"), 0));
+    const chapter = chapters.includes(previous) ? previous : chapters[0];
+    if (chapter) {
+      try {
+        await syncRequest("POST", { type: "bootstrap", chapter,
+          scroll: Number(saved(storageKey(`scroll:${chapter}`), 0)) || 0, read: [...readChapters] });
+      } catch { $("syncStatus").textContent = "รอซิงก์เมื่อเชื่อมต่อได้"; return; }
+    }
+  }
+  await flushSync();
+  if (syncPending.length) return;
+  try { remote = await syncRequest("GET"); } catch { return; }
+  readChapters = new Set(remote.read.filter((number) => chapters.includes(number)));
+  remember(storageKey("read"), JSON.stringify([...readChapters]));
+  if (chapters.includes(remote.chapter)) {
+    remotePosition = remote.chapter;
+    remember(storageKey(`scroll:${remote.chapter}`), remote.scroll);
+  }
+  $("syncStatus").textContent = "ตำแหน่งอ่านและอ่านจบซิงก์แล้ว · โน้ตอยู่ในเบราว์เซอร์นี้";
+}
 function bookmarkKey(chapter, index, quote) { return `${chapter}:${index}:${quote}`; }
 function saveBookmarks() {
   remember(storageKey("bookmarks"), JSON.stringify([...bookmarks.values()]));
@@ -186,6 +250,7 @@ async function loadChapter(number, restore = false) {
   document.title = `${chapterLabel(number)} · ${book.replaceAll("_", " ")}`;
   history.replaceState(null, "", `?chapter=${number}`);
   remember(storageKey("chapter"), number);
+  if (!restore) queueSync({ type: "position", chapter: number, scroll: 0 });
   const section = sections.find((item) => item.chapters.includes(number));
   if (section && !restore) openGroups.set(section.id, true);
   renderList();
@@ -202,6 +267,8 @@ function updateProgress() {
   if (current === null) return;
   clearTimeout(scrollTimer);
   scrollTimer = setTimeout(() => remember(storageKey(`scroll:${current}`), Math.round(scrollY)), 250);
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => queueSync({ type: "position", chapter: current, scroll: Math.round(scrollY) }), 2000);
 }
 function setFont(size) {
   const next = Math.max(17, Math.min(30, size));
@@ -223,6 +290,7 @@ $("markReadButton").addEventListener("click", () => {
   if (readChapters.has(current)) readChapters.delete(current);
   else readChapters.add(current);
   remember(storageKey("read"), JSON.stringify([...readChapters]));
+  queueSync({ type: "read", chapter: current, read: readChapters.has(current) });
   updateReadState();
   renderList();
 });
@@ -250,7 +318,7 @@ setTheme(saved("novel-reader:theme", "light"));
 fetch("api/chapters.json").then(async (response) => {
   if (!response.ok) throw new Error(await response.text());
   return response.json();
-}).then((data) => {
+}).then(async (data) => {
   book = data.book;
   chapters = data.chapters;
   sections = data.sections;
@@ -266,6 +334,7 @@ fetch("api/chapters.json").then(async (response) => {
     const stored = JSON.parse(saved(storageKey("read"), "[]"));
     readChapters = new Set(Array.isArray(stored) ? stored.filter((number) => chapters.includes(number)) : []);
   } catch { readChapters = new Set(); }
+  await initializeSync();
   $("bookTitle").textContent = book.replaceAll("_", " ");
   $("toolbarBook").textContent = book.replaceAll("_", " ").toUpperCase();
   updateReadState();
@@ -277,7 +346,9 @@ fetch("api/chapters.json").then(async (response) => {
   }
   const requested = Number(new URLSearchParams(location.search).get("chapter"));
   const previous = Number(saved(storageKey("chapter"), 0));
-  loadChapter(chapters.includes(requested) ? requested : chapters.includes(previous) ? previous : chapters[0], true);
+  const direct = chapters.includes(requested);
+  loadChapter(direct ? requested : chapters.includes(remotePosition) ? remotePosition :
+    chapters.includes(previous) ? previous : chapters[0], !direct);
 }).catch((error) => {
   $("chapterHeading").textContent = "เชื่อมต่อเครื่องอ่านไม่สำเร็จ";
   $("chapterIntro").textContent = error.message || "ลองปิดแล้วเปิดคำสั่ง read อีกครั้ง";

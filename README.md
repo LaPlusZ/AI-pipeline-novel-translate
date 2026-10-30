@@ -159,6 +159,20 @@ python -m novel_translator.cli deploy-reader --book-id 3 --worker dark-violet-98
 
 This exports all chapters, runs `check-reader`, builds the static site, verifies that the named Worker already exists, then deploys its assets with [Wrangler](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy). It stops before deployment if export or QA fails. Install Node.js for `npx`; before the first update, sign in once with `npx wrangler@4 login`. The command does not change Access rules, so keep them enabled before running it. Exported text and the site folder remain outside Git.
 
+To sync the last reading position and read status across devices, keep **Access → All traffic** enabled and create a [Cloudflare D1 database](https://developers.cloudflare.com/d1/get-started/) once:
+
+```powershell
+npx wrangler@4 d1 create novel-reader-progress
+```
+
+Copy the `database_id` UUID from the output. Then deploy with the D1 binding:
+
+```powershell
+python -m novel_translator.cli deploy-reader --book-id 3 --worker dark-violet-98b6 --sync-database-id YOUR-DATABASE-UUID
+```
+
+The command runs the additive SQL migration in `cloudflare/migrations/0001_reader_progress.sql` on that D1 database before deploying the Worker script and assets. It writes a generated Wrangler configuration under ignored `data/output/`. Future deployments must include the same `--sync-database-id` to preserve the sync API and binding. The Worker reads the email identity verified by [Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#read-authenticated-user-identity-with-ctxaccess) and keeps each email's progress separate. On the first visit, existing read marks and the last position in that browser are copied to D1. Later visits load the server state. Bookmark notes remain in each browser. When the sync API is unavailable, the reader still uses browser storage.
+
 ### Pages Direct Upload
 
 If you created a Pages project, follow [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) instead:

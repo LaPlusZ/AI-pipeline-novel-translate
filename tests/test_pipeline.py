@@ -363,6 +363,26 @@ def test_deploy_reader_exports_checks_and_deploys_existing_worker(tmp_path, monk
     assert calls[1][0][7] == str(site.resolve())
 
 
+def test_deploy_reader_sync_config_migrates_before_deploy(tmp_path, monkeypatch):
+    settings, factory = setup(tmp_path)
+    source = tmp_path / "story.txt"
+    source.write_text("Chapter 1\n\nHello world.", encoding="utf-8")
+    book_id = import_book(factory, source, settings)
+    translate_book(factory, book_id, 1, 1, settings, FakeCloud(), None)
+    calls = []
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "npx")
+    monkeypatch.setattr(cli.subprocess, "run", lambda args, check: calls.append(args))
+    output = tmp_path / "output"
+    cli.deploy_reader(book_id=book_id, worker="existing-worker", output=output, site=tmp_path / "site",
+                      sync_database_id="12345678-1234-1234-1234-123456789abc")
+    config = json.loads((output / "reader-sync-wrangler.json").read_text(encoding="utf-8"))
+    assert config["d1_databases"][0]["binding"] == "PROGRESS"
+    assert config["assets"]["binding"] == "ASSETS"
+    assert calls[1][3:5] == ["d1", "execute"]
+    assert calls[2][3] == "deploy"
+
+
 def test_episode_folder_import_and_append(tmp_path):
     settings, factory = setup(tmp_path)
     folder = tmp_path / "serial"

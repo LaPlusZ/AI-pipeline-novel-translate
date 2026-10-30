@@ -1,5 +1,6 @@
 from pathlib import Path
 from datetime import date
+import json
 import logging
 import re
 import shutil
@@ -131,7 +132,8 @@ def check_reader(book_id: int = typer.Option(...), path: Path = Path("data/outpu
 
 @app.command("deploy-reader")
 def deploy_reader(book_id: int = typer.Option(...), worker: str = typer.Option(...),
-                  output: Path = Path("data/output"), site: Path = Path("data/output/reader_site")):
+                  output: Path = Path("data/output"), site: Path = Path("data/output/reader_site"),
+                  sync_database_id: str = "", sync_database_name: str = "novel-reader-progress"):
     """Export, check, build, and deploy to an existing Cloudflare Worker."""
     if len(worker) > 63 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", worker):
         raise ValueError("Invalid Cloudflare Worker name")
@@ -152,8 +154,24 @@ def deploy_reader(book_id: int = typer.Option(...), worker: str = typer.Option(.
         raise ValueError("Node.js and npx are required to deploy; install Node.js first")
     wrangler = [npx, "--yes", "wrangler@4"]
     subprocess.run([*wrangler, "deployments", "list", "--name", worker], check=True)
-    subprocess.run([*wrangler, "deploy", "--name", worker, "--assets", str(site.resolve()),
-                    "--compatibility-date", date.today().isoformat(), "--keep-vars", "--no-autoconfig"], check=True)
+    if sync_database_id:
+        if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", sync_database_id):
+            raise ValueError("Invalid Cloudflare D1 database ID")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", sync_database_name):
+            raise ValueError("Invalid Cloudflare D1 database name")
+        config = (output / "reader-sync-wrangler.json").resolve()
+        config.write_text(json.dumps({"name": worker, "main": str(Path("cloudflare/reader-worker.js").resolve()),
+            "compatibility_date": date.today().isoformat(), "keep_vars": True,
+            "assets": {"directory": str(site.resolve()), "binding": "ASSETS", "run_worker_first": ["/api/sync"]},
+            "d1_databases": [{"binding": "PROGRESS", "database_name": sync_database_name,
+                              "database_id": sync_database_id}]}, indent=2), encoding="utf-8")
+        subprocess.run([*wrangler, "d1", "execute", sync_database_name, "--remote", "--file",
+                        str(Path("cloudflare/migrations/0001_reader_progress.sql").resolve()),
+                        "--config", str(config)], check=True)
+        subprocess.run([*wrangler, "deploy", "--config", str(config), "--no-autoconfig"], check=True)
+    else:
+        subprocess.run([*wrangler, "deploy", "--name", worker, "--assets", str(site.resolve()),
+                        "--compatibility-date", date.today().isoformat(), "--keep-vars", "--no-autoconfig"], check=True)
     typer.echo(f"Deployed {count} chapters to existing Worker {worker}")
 
 
