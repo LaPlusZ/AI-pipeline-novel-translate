@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -33,9 +34,44 @@ def group_chapters(numbers: list[int], definitions: list[dict]) -> list[dict]:
     return sections
 
 
+def chapter_numbers(folder: Path) -> list[int]:
+    return sorted(int(match.group(1)) for item in folder.iterdir()
+                  if item.is_file() and (match := CHAPTER.fullmatch(item.name)))
+
+
+def chapter_index(folder: Path, sections_path: Path = SECTIONS) -> dict:
+    definitions = json.loads(sections_path.read_text(encoding="utf-8")).get(folder.name, []) if sections_path.exists() else []
+    numbers = chapter_numbers(folder)
+    return {"book": folder.name, "chapters": numbers, "sections": group_chapters(numbers, definitions)}
+
+
+def build_reader_site(folder: Path, output: Path = Path("data/output/reader_site")) -> int:
+    folder = folder.resolve()
+    output = output.resolve()
+    if not folder.is_dir():
+        raise ValueError(f"Export folder not found: {folder}")
+    if output == folder or folder in output.parents or output in folder.parents:
+        raise ValueError("Reader site output must be outside the chapter folder")
+    index = chapter_index(folder)
+    if not index["chapters"]:
+        raise ValueError(f"No exported chapters found: {folder}")
+    output.mkdir(parents=True, exist_ok=True)
+    for source, name in (("reader.html", "index.html"), ("reader.css", "reader.css"), ("reader.js", "reader.js")):
+        shutil.copyfile(STATIC / source, output / name)
+    api = output / "api"
+    chapter_output = api / "chapter"
+    chapter_output.mkdir(parents=True, exist_ok=True)
+    for old in chapter_output.iterdir():
+        if old.is_file() and re.fullmatch(r"\d+\.txt", old.name):
+            old.unlink()
+    (api / "chapters.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    for number in index["chapters"]:
+        shutil.copyfile(folder / f"chapter_{number:04d}.txt", chapter_output / f"{number}.txt")
+    return len(index["chapters"])
+
+
 def make_handler(folder: Path, sections_path: Path = SECTIONS):
     folder = folder.resolve()
-    definitions = json.loads(sections_path.read_text(encoding="utf-8")).get(folder.name, []) if sections_path.exists() else []
 
     class ReaderHandler(BaseHTTPRequestHandler):
         def send_content(self, content: bytes, content_type: str, status: int = 200):
@@ -53,18 +89,15 @@ def make_handler(folder: Path, sections_path: Path = SECTIONS):
             if path in static:
                 name, content_type = static[path]
                 self.send_content((STATIC / name).read_bytes(), content_type + "; charset=utf-8")
-            elif path == "/api/chapters":
-                numbers = sorted(int(match.group(1)) for item in folder.iterdir()
-                                 if item.is_file() and (match := CHAPTER.fullmatch(item.name)))
+            elif path == "/api/chapters.json":
                 try:
-                    sections = group_chapters(numbers, definitions)
+                    index = chapter_index(folder, sections_path)
                 except ValueError as error:
                     self.send_content(str(error).encode("utf-8"), "text/plain; charset=utf-8", 400)
                     return
-                data = json.dumps({"book": folder.name, "chapters": numbers,
-                                   "sections": sections}, ensure_ascii=False).encode("utf-8")
+                data = json.dumps(index, ensure_ascii=False).encode("utf-8")
                 self.send_content(data, "application/json; charset=utf-8")
-            elif match := re.fullmatch(r"/api/chapter/(\d+)", path):
+            elif match := re.fullmatch(r"/api/chapter/(\d+)\.txt", path):
                 chapter = folder / f"chapter_{int(match.group(1)):04d}.txt"
                 if chapter.is_file():
                     self.send_content(chapter.read_bytes(), "text/plain; charset=utf-8")

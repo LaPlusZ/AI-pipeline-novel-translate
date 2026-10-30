@@ -21,7 +21,7 @@ from novel_translator.memory.context import build_context
 from novel_translator.memory.names import approve_name, normalize_names
 from novel_translator.pipeline.orchestrator import import_book, resume_book, translate_book
 from novel_translator.pipeline.validator import validate
-from novel_translator.reader_server import group_chapters, make_handler
+from novel_translator.reader_server import build_reader_site, group_chapters, make_handler
 from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
 
 
@@ -81,15 +81,15 @@ def test_reader_serves_exported_chapters_only(tmp_path):
     thread.start()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        with urlopen(base + "/api/chapters") as response:
+        with urlopen(base + "/api/chapters.json") as response:
             assert json.load(response) == {"book": tmp_path.name, "chapters": [2],
                                            "sections": [{"id": "unassigned", "title": "ยังไม่จัดบท", "chapters": [2]}]}
-        with urlopen(base + "/api/chapter/2") as response:
+        with urlopen(base + "/api/chapter/2.txt") as response:
             assert response.read().decode("utf-8").replace("\r\n", "\n") == "บทที่ 2\n\nเนื้อหา"
         with urlopen(base + "/") as response:
             assert b"reader.js" in response.read()
         with pytest.raises(HTTPError) as error:
-            urlopen(base + "/api/chapter/3")
+            urlopen(base + "/api/chapter/3.txt")
         assert error.value.code == 404
     finally:
         server.shutdown()
@@ -109,6 +109,24 @@ def test_reader_sections_leave_unknown_chapters_unassigned():
                                {"title": "บทที่ 2", "start": 2, "end": 3}])
     with pytest.raises(ValueError, match="numbers without quotes"):
         group_chapters([1], [{"title": "บทที่ 1", "start": "1", "end": "95"}])
+
+
+def test_build_reader_site_contains_only_exported_chapters(tmp_path):
+    chapters = tmp_path / "chapters"
+    chapters.mkdir()
+    (chapters / "chapter_0002.txt").write_text("ตอนที่ 2\n\nเนื้อหา", encoding="utf-8")
+    (chapters / "complete.txt").write_text("private", encoding="utf-8")
+    site = tmp_path / "site"
+    assert build_reader_site(chapters, site) == 1
+    assert json.loads((site / "api/chapters.json").read_text(encoding="utf-8"))["chapters"] == [2]
+    assert (site / "api/chapter/2.txt").read_text(encoding="utf-8") == "ตอนที่ 2\n\nเนื้อหา"
+    assert not (site / "complete.txt").exists()
+    assert b"reader.js" in (site / "index.html").read_bytes()
+    (chapters / "chapter_0002.txt").unlink()
+    (chapters / "chapter_0003.txt").write_text("ใหม่", encoding="utf-8")
+    assert build_reader_site(chapters, site) == 1
+    assert not (site / "api/chapter/2.txt").exists()
+    assert (site / "api/chapter/3.txt").read_text(encoding="utf-8") == "ใหม่"
 
 
 def test_episode_folder_import_and_append(tmp_path):

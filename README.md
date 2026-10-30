@@ -97,6 +97,38 @@ The command opens `http://127.0.0.1:8765/` in your browser. Use the chapter list
 
 The chapter list supports collapsible section headings. Set the real section ranges in `config/reader_sections.json` when they are known. For example, `{"shadow_slave": [{"title": "บทที่ 1: ชื่อบท", "start": 1, "end": 25}]}` puts episodes 1–25 under that heading; any episodes outside defined ranges appear under "ยังไม่จัดบท". Restart the reader after editing this file.
 
+## Share the reader with selected friends
+
+Build a static site from the exported TXT files. This does not use SQLite, Ollama, or a translation API while friends read:
+
+```powershell
+python -m novel_translator.cli build-reader --path data/output/shadow_slave
+```
+
+The upload folder is `data/output/reader_site/`. It contains `index.html`, the reader assets, a chapter index, and **the full text of every exported chapter**. `data/output/` is ignored by Git. Rebuild after each export and upload the new folder. Do not put this folder in the public source repository.
+
+To host it without leaving your computer on, first identify your Cloudflare project type. **Set access rules and verify them before uploading the chapter files.**
+
+### Worker with Static Assets
+
+If the project has an **Access** tab beside **Settings** and Settings says **Delete Worker**, use this route:
+
+1. Create a reusable **Allow** policy under **Zero Trust → Access controls → Policies** with **Include → Emails** containing only your email and your friends' exact email addresses. Add [One-time PIN login](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) under **Zero Trust → Integrations → Identity providers**.
+2. In the Worker, choose **Access → Protect this Worker behind Access → All traffic** and select that policy. If the login page still offers only **Cloudflare** and says sign-in is restricted to account members, the restriction comes from the Cloudflare identity provider, not necessarily from a policy. Go to **Zero Trust → Access controls → Applications**, open this Worker's Access application, and add **One-time PIN** to its login methods. Keep the exact-email Allow policy attached. Only remove a separate account-member policy if one is actually listed on the application. [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) protects production and preview URLs together. Verify an unlisted email cannot open the placeholder.
+3. On the Worker's **Overview** page, click **New deployment** at the top right. Upload the `data/output/reader_site/` folder as the new static assets and deploy it. The protected production link is the `*.workers.dev` address shown on Overview. Rebuild and use **New deployment** again after an export.
+
+### Pages Direct Upload
+
+If you created a Pages project, follow [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) instead:
+
+1. Create a Pages project by dragging in `data/output/reader_placeholder/`, which contains only a harmless placeholder page. Do not upload `reader_site/` yet.
+2. In the Pages project, open **Settings → General → Enable access policy**. Cloudflare initially protects preview URLs only. Follow [Cloudflare's steps to protect the production `*.pages.dev` hostname too](https://developers.cloudflare.com/pages/platform/known-issues/#enable-access-on-your-pagesdev-domain): manage that Access application, remove `*` from its Public hostname Subdomain, then enable the preview policy again. Confirm both production and preview hostnames have policies.
+3. In **Zero Trust → Access controls → Applications**, configure an **Allow** policy for each hostname using only the specific friends' email addresses, plus your own. Use [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) so they can sign in with a code emailed to them. Do not use an unrestricted email domain or a Bypass policy.
+4. Test the production URL and a preview URL in a private browser window with an unlisted email. Both must be denied before you upload any chapters.
+5. In Pages, create a **production** deployment by dragging in `data/output/reader_site/`. Send the protected production link to approved friends. After an update, rebuild and create another production deployment.
+
+Cloudflare's default Pages access switch alone does **not** protect the production URL. Access settings live in Cloudflare, not in this repository. Confirm you have the right to share the translated text before uploading it.
+
 ## Troubleshooting and limits
 
 - Missing cloud configuration: set both `CLOUD_API_KEY` and `CLOUD_MODEL` in `.env`.

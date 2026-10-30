@@ -72,7 +72,7 @@ function updateNavigation() {
 }
 async function loadChapter(number, restore = false) {
   if (!chapters.includes(number)) return;
-  const response = await fetch(`/api/chapter/${number}`);
+  const response = await fetch(`api/chapter/${number}.txt`);
   if (!response.ok) {
     $("chapterContent").textContent = "เปิดตอนนี้ไม่สำเร็จ ลองเลือกตอนอีกครั้ง";
     return;
@@ -146,7 +146,7 @@ document.addEventListener("keydown", (event) => {
 
 setFont(parseInt(saved("novel-reader:font", 21), 10) || 21);
 setTheme(saved("novel-reader:theme", "light"));
-fetch("/api/chapters").then(async (response) => {
+fetch("api/chapters.json").then(async (response) => {
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }).then((data) => {
