@@ -1,0 +1,170 @@
+const $ = (id) => document.getElementById(id);
+let chapters = [];
+let sections = [];
+let current = null;
+let book = "";
+let scrollTimer;
+const openGroups = new Map();
+
+function saved(key, fallback) {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+}
+function remember(key, value) {
+  try { localStorage.setItem(key, String(value)); } catch { /* private mode */ }
+}
+function storageKey(part) { return `novel-reader:${book}:${part}`; }
+function closeDrawer() {
+  document.body.classList.remove("drawer-open");
+  $("menuButton").setAttribute("aria-expanded", "false");
+}
+function renderList() {
+  const query = $("search").value.trim().toLowerCase();
+  const fragment = document.createDocumentFragment();
+  let count = 0;
+  for (const section of sections) {
+    const titleMatches = section.title.toLowerCase().includes(query);
+    const visible = section.chapters.filter((number) => titleMatches || String(number).includes(query));
+    if (!visible.length) continue;
+    count += visible.length;
+    const group = document.createElement("details");
+    group.className = "chapter-group";
+    group.open = query ? true : (openGroups.get(section.id) ?? false);
+    const heading = document.createElement("summary");
+    const title = document.createElement("span");
+    title.className = "group-title";
+    title.textContent = section.title;
+    const size = document.createElement("span");
+    size.className = "group-size";
+    size.textContent = `${visible.length} ตอน`;
+    heading.append(title, size);
+    group.append(heading);
+    const items = document.createElement("div");
+    items.className = "group-items";
+    for (const number of visible) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "chapter-link";
+      button.textContent = `ตอนที่ ${number}`;
+      if (number === current) button.setAttribute("aria-current", "page");
+      button.addEventListener("click", () => loadChapter(number));
+      items.append(button);
+    }
+    group.append(items);
+    group.addEventListener("toggle", () => {
+      if (!$("search").value.trim()) openGroups.set(section.id, group.open);
+    });
+    fragment.append(group);
+  }
+  $("filteredCount").textContent = `${count}`;
+  $("chapterList").replaceChildren(fragment);
+}
+function updateNavigation() {
+  const index = chapters.indexOf(current);
+  const previous = chapters[index - 1];
+  const next = chapters[index + 1];
+  $("previousButton").disabled = previous === undefined;
+  $("nextButton").disabled = next === undefined;
+  $("previousLabel").textContent = previous === undefined ? "—" : `ตอนที่ ${previous}`;
+  $("nextLabel").textContent = next === undefined ? "—" : `ตอนที่ ${next}`;
+  $("previousButton").onclick = () => previous !== undefined && loadChapter(previous);
+  $("nextButton").onclick = () => next !== undefined && loadChapter(next);
+  $("chapterPosition").textContent = `ตอนที่ ${index + 1} จาก ${chapters.length}`;
+}
+async function loadChapter(number, restore = false) {
+  if (!chapters.includes(number)) return;
+  const response = await fetch(`/api/chapter/${number}`);
+  if (!response.ok) {
+    $("chapterContent").textContent = "เปิดตอนนี้ไม่สำเร็จ ลองเลือกตอนอีกครั้ง";
+    return;
+  }
+  const text = await response.text();
+  const parts = text.trim().split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
+  if (/^บทที่\s*\d+\s*$/.test(parts[0] || "")) parts.shift();
+  const fragment = document.createDocumentFragment();
+  for (const part of parts) {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = part;
+    fragment.append(paragraph);
+  }
+  $("chapterContent").replaceChildren(fragment);
+  current = number;
+  $("chapterHeading").textContent = `ตอนที่ ${number}`;
+  $("chapterIntro").textContent = `เรื่อง ${book.replaceAll("_", " ")}`;
+  $("toolbarChapter").textContent = `ตอนที่ ${number}`;
+  document.title = `ตอนที่ ${number} · ${book.replaceAll("_", " ")}`;
+  history.replaceState(null, "", `?chapter=${number}`);
+  remember(storageKey("chapter"), number);
+  const section = sections.find((item) => item.chapters.includes(number));
+  if (section && !restore) openGroups.set(section.id, true);
+  renderList();
+  updateNavigation();
+  closeDrawer();
+  window.scrollTo(0, 0);
+  if (restore) setTimeout(() => window.scrollTo(0, Number(saved(storageKey(`scroll:${number}`), 0))), 80);
+}
+function updateProgress() {
+  const available = document.documentElement.scrollHeight - innerHeight;
+  const percent = available > 0 ? Math.min(100, scrollY / available * 100) : 0;
+  $("progress").style.width = `${percent}%`;
+  if (current === null) return;
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => remember(storageKey(`scroll:${current}`), Math.round(scrollY)), 250);
+}
+function setFont(size) {
+  const next = Math.max(17, Math.min(30, size));
+  document.documentElement.style.setProperty("--reading-size", `${next}px`);
+  remember("novel-reader:font", next);
+}
+function setTheme(theme) {
+  document.body.dataset.theme = theme;
+  $("themeButton").textContent = theme === "dark" ? "☀" : "☾";
+  remember("novel-reader:theme", theme);
+}
+
+$("search").addEventListener("input", renderList);
+$("fontDown").addEventListener("click", () => setFont(parseInt(saved("novel-reader:font", 21), 10) - 2));
+$("fontUp").addEventListener("click", () => setFont(parseInt(saved("novel-reader:font", 21), 10) + 2));
+$("themeButton").addEventListener("click", () => setTheme(document.body.dataset.theme === "dark" ? "light" : "dark"));
+$("menuButton").addEventListener("click", () => {
+  const open = document.body.classList.toggle("drawer-open");
+  $("menuButton").setAttribute("aria-expanded", String(open));
+});
+$("scrim").addEventListener("click", closeDrawer);
+window.addEventListener("scroll", updateProgress, { passive: true });
+window.addEventListener("resize", updateProgress);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeDrawer();
+  if (event.key === "/" && document.activeElement !== $("search")) {
+    event.preventDefault();
+    $("search").focus();
+  }
+  if (document.activeElement instanceof HTMLInputElement) return;
+  const index = chapters.indexOf(current);
+  if (event.key === "ArrowLeft" && index > 0) loadChapter(chapters[index - 1]);
+  if (event.key === "ArrowRight" && index < chapters.length - 1) loadChapter(chapters[index + 1]);
+});
+
+setFont(parseInt(saved("novel-reader:font", 21), 10) || 21);
+setTheme(saved("novel-reader:theme", "light"));
+fetch("/api/chapters").then(async (response) => {
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}).then((data) => {
+  book = data.book;
+  chapters = data.chapters;
+  sections = data.sections;
+  $("bookTitle").textContent = book.replaceAll("_", " ");
+  $("toolbarBook").textContent = book.replaceAll("_", " ").toUpperCase();
+  $("chapterCount").textContent = `${chapters.length} ตอนที่พร้อมอ่าน`;
+  if (!chapters.length) {
+    $("chapterHeading").textContent = "ยังไม่มีตอนที่ส่งออก";
+    $("chapterIntro").textContent = "รันคำสั่ง export ก่อน แล้วเปิดหน้านี้อีกครั้ง";
+    return;
+  }
+  const requested = Number(new URLSearchParams(location.search).get("chapter"));
+  const previous = Number(saved(storageKey("chapter"), 0));
+  loadChapter(chapters.includes(requested) ? requested : chapters.includes(previous) ? previous : chapters[0], true);
+}).catch((error) => {
+  $("chapterHeading").textContent = "เชื่อมต่อเครื่องอ่านไม่สำเร็จ";
+  $("chapterIntro").textContent = error.message || "ลองปิดแล้วเปิดคำสั่ง read อีกครั้ง";
+});

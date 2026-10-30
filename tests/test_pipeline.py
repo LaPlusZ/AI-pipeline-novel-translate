@@ -1,6 +1,10 @@
 from pathlib import Path
+from http.server import ThreadingHTTPServer
 import json
+from threading import Thread
 from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.request import urlopen
 import pytest
 from ebooklib import epub
 from sqlalchemy import select
@@ -17,6 +21,7 @@ from novel_translator.memory.context import build_context
 from novel_translator.memory.names import approve_name, normalize_names
 from novel_translator.pipeline.orchestrator import import_book, resume_book, translate_book
 from novel_translator.pipeline.validator import validate
+from novel_translator.reader_server import group_chapters, make_handler
 from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
 
 
@@ -66,6 +71,44 @@ def test_shadow_slave_chapter_extracts_story_and_preserves_existing_file(tmp_pat
     path.write_text("existing", encoding="utf-8")
     assert scrape_chapters(3, 3, tmp_path) == (0, 1)
     assert path.read_text(encoding="utf-8") == "existing"
+
+
+def test_reader_serves_exported_chapters_only(tmp_path):
+    (tmp_path / "chapter_0002.txt").write_text("บทที่ 2\n\nเนื้อหา", encoding="utf-8")
+    (tmp_path / "complete.txt").write_text("not a chapter", encoding="utf-8")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(tmp_path))
+    thread = Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(base + "/api/chapters") as response:
+            assert json.load(response) == {"book": tmp_path.name, "chapters": [2],
+                                           "sections": [{"id": "unassigned", "title": "ยังไม่จัดบท", "chapters": [2]}]}
+        with urlopen(base + "/api/chapter/2") as response:
+            assert response.read().decode("utf-8").replace("\r\n", "\n") == "บทที่ 2\n\nเนื้อหา"
+        with urlopen(base + "/") as response:
+            assert b"reader.js" in response.read()
+        with pytest.raises(HTTPError) as error:
+            urlopen(base + "/api/chapter/3")
+        assert error.value.code == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_reader_sections_leave_unknown_chapters_unassigned():
+    sections = group_chapters([1, 2, 3, 4, 5], [
+        {"title": "บทที่ 1", "start": 1, "end": 2},
+        {"title": "บทที่ 2", "start": 4, "end": 4},
+    ])
+    assert [(section["title"], section["chapters"]) for section in sections] == [
+        ("บทที่ 1", [1, 2]), ("บทที่ 2", [4]), ("ยังไม่จัดบท", [3, 5])]
+    with pytest.raises(ValueError, match="overlaps"):
+        group_chapters([1, 2], [{"title": "บทที่ 1", "start": 1, "end": 2},
+                               {"title": "บทที่ 2", "start": 2, "end": 3}])
+    with pytest.raises(ValueError, match="numbers without quotes"):
+        group_chapters([1], [{"title": "บทที่ 1", "start": "1", "end": "95"}])
 
 
 def test_episode_folder_import_and_append(tmp_path):

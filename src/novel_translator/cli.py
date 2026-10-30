@@ -9,6 +9,7 @@ from novel_translator.ingestion.shadowslave import scrape_chapters
 from novel_translator.llm.clients import CloudClient, LocalClient
 from novel_translator.memory.names import approve_name
 from novel_translator.pipeline.orchestrator import import_book, resume_book, status_book, translate_book
+from novel_translator.reader_server import serve_reader
 
 app = typer.Typer(no_args_is_help=True)
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -78,6 +79,12 @@ def export(book_id: int = typer.Option(...), combined: bool = False, allow_incom
     settings = load_settings()
     paths = export_book(session_factory(settings.database_url), book_id, output, combined, allow_incomplete)
     typer.echo(f"Exported {len(paths)} files to {output}")
+
+
+@app.command()
+def read(path: Path = Path("data/output/shadow_slave"), port: int = 8765):
+    """Open a local reader for exported chapter TXT files."""
+    serve_reader(path, port)
 
 
 if __name__ == "__main__":

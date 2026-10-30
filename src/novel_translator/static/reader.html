@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f1e8">
+  <title>อ่านนิยาย · Novel Translator</title>
+  <link rel="stylesheet" href="/reader.css">
+  <script src="/reader.js" defer></script>
+</head>
+<body>
+  <div id="progress" class="progress" aria-hidden="true"></div>
+  <div id="scrim" class="scrim"></div>
+  <div class="layout">
+    <aside id="sidebar" class="sidebar" aria-label="รายการตอน">
+      <div class="brand"><span class="brand-mark">N</span><span>Novel <b>Reader</b></span></div>
+      <div class="library-heading">
+        <span class="eyebrow">ห้องสมุดของคุณ</span>
+        <h2 id="bookTitle">กำลังโหลด…</h2>
+        <span id="chapterCount" class="chapter-count"></span>
+      </div>
+      <label class="search-box">
+        <span aria-hidden="true">⌕</span>
+        <input id="search" type="search" placeholder="ค้นหาตอนหรือบท" aria-label="ค้นหาตอนหรือบท">
+        <kbd>/</kbd>
+      </label>
+      <div class="list-heading"><span>สารบัญ</span><span id="filteredCount"></span></div>
+      <nav id="chapterList" class="chapter-list" aria-label="เลือกตอน"></nav>
+      <div class="sidebar-foot">บันทึกตำแหน่งอ่านในเบราว์เซอร์นี้</div>
+    </aside>
+
+    <main class="main">
+      <header class="toolbar">
+        <div class="toolbar-left">
+          <button id="menuButton" class="icon-button menu-button" type="button" aria-label="เปิดสารบัญ" aria-controls="sidebar" aria-expanded="false">☰</button>
+          <div class="location"><span id="toolbarBook">NOVEL READER</span><span class="separator">/</span><strong id="toolbarChapter">ตอนที่ —</strong></div>
+        </div>
+        <div class="toolbar-actions">
+          <span class="toolbar-label">ตัวอักษร</span>
+          <button id="fontDown" class="text-button small-a" type="button" aria-label="ลดขนาดตัวอักษร">A−</button>
+          <button id="fontUp" class="text-button big-a" type="button" aria-label="เพิ่มขนาดตัวอักษร">A+</button>
+          <span class="divider"></span>
+          <button id="themeButton" class="icon-button" type="button" aria-label="สลับโหมดสี">☾</button>
+        </div>
+      </header>
+
+      <div class="reader-wrap">
+        <div class="chapter-meta"><span class="meta-line"></span><span id="chapterPosition">นิยายแปลภาษาไทย</span></div>
+        <h1 id="chapterHeading">กำลังโหลดตอน…</h1>
+        <p id="chapterIntro" class="chapter-intro">เลือกตอนจากสารบัญเพื่อเริ่มอ่าน</p>
+        <article id="chapterContent" class="prose" aria-live="polite"></article>
+        <nav class="chapter-navigation" aria-label="เปลี่ยนตอน">
+          <button id="previousButton" class="nav-button" type="button"><span class="nav-arrow">←</span><span><small>ตอนก่อนหน้า</small><strong id="previousLabel">—</strong></span></button>
+          <button id="nextButton" class="nav-button next" type="button"><span><small>ตอนถัดไป</small><strong id="nextLabel">—</strong></span><span class="nav-arrow">→</span></button>
+        </nav>
+        <div class="end-mark" aria-hidden="true">✦</div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

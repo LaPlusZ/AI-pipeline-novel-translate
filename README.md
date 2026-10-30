@@ -85,6 +85,18 @@ The cloud response must be JSON with `paragraphs: [{paragraph_id, text}]`. The v
 
 `status` reports chunk counts and recorded token usage. `export` writes numbered chapter files in source order under `data/output/<book_name>/`; `--combined` also writes `complete.txt`. Incomplete chapters fail export unless explicitly skipped.
 
+## Read translated chapters
+
+After exporting, open the local reading UI:
+
+```powershell
+python -m novel_translator.cli read --path data/output/shadow_slave
+```
+
+The command opens `http://127.0.0.1:8765/` in your browser. Use the chapter list, previous/next buttons, or left/right arrow keys to navigate. The reader remembers your last chapter, scroll position, font size, and theme in that browser. Press Ctrl+C in the terminal to stop it. If Windows blocks `novel-translator.exe`, the `python -m` command above avoids the blocked launcher. For another book, pass its folder under `data/output/` to `--path`. Re-export after translating more chapters, then refresh the reader.
+
+The chapter list supports collapsible section headings. Set the real section ranges in `config/reader_sections.json` when they are known. For example, `{"shadow_slave": [{"title": "บทที่ 1: ชื่อบท", "start": 1, "end": 25}]}` puts episodes 1–25 under that heading; any episodes outside defined ranges appear under "ยังไม่จัดบท". Restart the reader after editing this file.
+
 ## Troubleshooting and limits
 
 - Missing cloud configuration: set both `CLOUD_API_KEY` and `CLOUD_MODEL` in `.env`.

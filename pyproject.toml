@@ -17,6 +17,9 @@ novel-translator = "novel_translator.cli:app"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+novel_translator = ["static/*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 
