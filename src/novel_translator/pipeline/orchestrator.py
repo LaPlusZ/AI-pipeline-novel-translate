@@ -136,7 +136,7 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                     for attempt in range(settings.max_attempts):
                         try:
                             response = cloud.translate(context)
-                            validate(response, targets, context["glossary"])
+                            validate(response, targets, context["mandatory_glossary"])
                             break
                         except (ValueError, json.JSONDecodeError):
                             if attempt + 1 == settings.max_attempts:

@@ -5,6 +5,7 @@ import typer
 from novel_translator.config import load_settings
 from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book
+from novel_translator.ingestion.shadowslave import scrape_chapters
 from novel_translator.llm.clients import CloudClient, LocalClient
 from novel_translator.memory.names import approve_name
 from novel_translator.pipeline.orchestrator import import_book, resume_book, status_book, translate_book
@@ -32,6 +33,13 @@ def import_command(path: Path):
     settings = load_settings()
     book_id = import_book(session_factory(settings.database_url), path, settings)
     typer.echo(f"Imported book ID {book_id}")
+
+
+@app.command()
+def scrape(start: int = 1, end: int = 1, output: Path = Path("data/input/shadow_slave")):
+    """Save Shadow Slave chapters from shadowslave.space as numbered TXT files."""
+    saved, skipped = scrape_chapters(start, end, output)
+    typer.echo(f"Saved {saved} chapters to {output}; skipped {skipped} existing files")
 
 
 @app.command()

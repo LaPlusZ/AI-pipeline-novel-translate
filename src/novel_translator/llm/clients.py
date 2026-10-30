@@ -44,7 +44,7 @@ class CloudClient:
                           self.usage[1] + (result.eval_count or 0))
             response = TranslationResponse(paragraphs=[Translation(paragraph_id=paragraph_id,
                                             text=(result.message.content or "").strip())])
-            validate(response, [(paragraph_id, source)], terms)
+            validate(response, [(paragraph_id, source)], context.get("mandatory_glossary", terms))
             paragraphs.extend(response.paragraphs)
         log.info("TranslateGemma translated %s paragraphs; tokens: input=%s output=%s",
                  len(paragraphs), *self.usage)
@@ -79,7 +79,7 @@ class CloudClient:
                     self.usage = (self.usage[0] + (result.prompt_eval_count or 0),
                                   self.usage[1] + (result.eval_count or 0))
                     response = TranslationResponse.model_validate_json(result.message.content or "")
-                    validate(response, targets, context["glossary"])
+                    validate(response, targets, context.get("mandatory_glossary", context["glossary"]))
                     log.info("Ollama translated %s paragraphs; total tokens: input=%s output=%s",
                              len(targets), *self.usage)
                     return response.paragraphs

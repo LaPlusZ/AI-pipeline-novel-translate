@@ -11,6 +11,7 @@ from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book
 from novel_translator.ingestion.chunker import chunk_paragraphs
 from novel_translator.ingestion.parsers import parse_document, parse_input
+from novel_translator.ingestion.shadowslave import parse_chapter, scrape_chapters
 from novel_translator.llm.clients import CloudClient
 from novel_translator.memory.context import build_context
 from novel_translator.memory.names import approve_name, normalize_names
@@ -49,6 +50,22 @@ def test_txt_bom_and_chapters(tmp_path):
     path = tmp_path / "story.txt"
     path.write_text("Chapter 1\n\nHello.\n\nWorld.\n\nChapter 2\n\nGoodbye.", encoding="utf-8-sig")
     assert parse_document(path) == [("Chapter 1", ["Hello.", "World."]), ("Chapter 2", ["Goodbye."])]
+
+
+def test_shadow_slave_chapter_extracts_story_and_preserves_existing_file(tmp_path):
+    html = b'''<nav>Menu</nav><article><h2>Shadow Slave Chapter 3 - New Trial</h2>
+    <div class="prose"><p>First <em>sentence</em>.</p><hr><p>Last sentence.</p>
+    <div class="chapter-source-note">Read online</div></div></article><footer>More chapters</footer>'''
+    assert parse_chapter(html, 3) == (
+        "Chapter 3\n\nShadow Slave Chapter 3 - New Trial\n\n"
+        "First sentence.\n\n* * *\n\nLast sentence.\n"
+    )
+    with pytest.raises(ValueError, match="did not match"):
+        parse_chapter(html, 4)
+    path = tmp_path / "chapter_0003.txt"
+    path.write_text("existing", encoding="utf-8")
+    assert scrape_chapters(3, 3, tmp_path) == (0, 1)
+    assert path.read_text(encoding="utf-8") == "existing"
 
 
 def test_episode_folder_import_and_append(tmp_path):
@@ -207,6 +224,32 @@ def test_approved_names_are_consistent_and_suggestions_not_mandatory(tmp_path):
         assert [c["thai_name"] for c in context["characters"]] == ["ซันนี่"]
         assert ("Sunny", "ซันนี่") in context["glossary"]
         assert normalize_names("Sunny พบซันนีย์และซันนี แต่ซันนี่อยู่แล้ว", names) == "ซันนี่ พบซันนี่และซันนี่ แต่ซันนี่อยู่แล้ว"
+
+
+def test_character_rain_does_not_capture_weather_rain(tmp_path):
+    settings, factory = setup(tmp_path)
+    path = tmp_path / "weather.txt"
+    path.write_text("Chapter 1\n\nIt began to rain. Rain arrived.", encoding="utf-8")
+    book_id = import_book(factory, path, settings)
+    with factory.begin() as session:
+        approve_name(session, book_id, "Rain", "เรน")
+    with factory() as session:
+        weather = build_context(session, book_id, 1, [("p", "It began to rain.")], [], [], 1000)
+        character = build_context(session, book_id, 1, [("p", "Rain arrived.")], [], [], 1000)
+        names = list(session.scalars(select(Character).where(Character.book_id == book_id)))
+    assert weather["characters"] == []
+    assert ("Rain", "เรน") in character["glossary"]
+    assert character["mandatory_glossary"] == []
+    assert normalize_names("rain fell; Rain arrived.", names) == "rain fell; เรน arrived."
+    validate(TranslationResponse.model_validate({"paragraphs": [{"paragraph_id": "p", "text": "อาคม: [สายฝนแห่งโลหิต]"}]}),
+             [("p", "Memory Enchantments: [Rain of Blood].")], character["mandatory_glossary"])
+    validate(TranslationResponse.model_validate({"paragraphs": [{"paragraph_id": "p", "text": "ฝนเริ่มตก"}]}),
+             [("p", "It began to rain.")], [("Rain", "เรน")])
+    validate(TranslationResponse.model_validate({"paragraphs": [{"paragraph_id": "p", "text": "เขาฟังเสียงฝนตกและรู้สึกหงุดหงิด ฝนทำให้เขาอารมณ์เสียเสมอ"}]}),
+             [("p", "He listened to the rain. Rain always put him in a bad mood.")], [("Rain", "เรน")])
+    with pytest.raises(ValueError, match="Approved term missing"):
+        validate(TranslationResponse.model_validate({"paragraphs": [{"paragraph_id": "p", "text": "เธอมาถึง"}]}),
+                 [("p", "Rain arrived.")], [("Rain", "เรน")])
 
 
 def test_resume_checkpoint_and_export(tmp_path):

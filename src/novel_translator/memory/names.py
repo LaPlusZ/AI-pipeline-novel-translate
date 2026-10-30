@@ -33,7 +33,7 @@ def normalize_names(text: str, characters: list[Character]) -> str:
                 continue
             if variant.isascii():
                 pattern = rf"(?<![A-Za-z]){re.escape(variant)}(?![A-Za-z])"
-                text = re.sub(pattern, canonical, text, flags=re.IGNORECASE)
+                text = re.sub(pattern, canonical, text)
             else:
                 suffix = canonical[len(variant):] if canonical.startswith(variant) else ""
                 pattern = re.escape(variant) + (rf"(?!{re.escape(suffix[0])})" if suffix else "")

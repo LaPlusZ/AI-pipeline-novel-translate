@@ -21,6 +21,9 @@ def validate(response: TranslationResponse, targets: list[tuple[str, str]], term
         if source.strip().casefold() == translated.strip().casefold() and re.search(r"[A-Za-z]", source):
             raise ValueError("Translation copied the English source unchanged")
         for original, thai in terms:
-            if re.search(r"(?<!\w)" + re.escape(original) + r"(?!\w)", source, re.IGNORECASE) and thai not in translated:
+            pattern = r"(?<!\w)" + re.escape(original) + r"(?!\w)"
+            lowercase = r"(?<!\w)" + re.escape(original.lower()) + r"(?!\w)"
+            if (re.search(pattern, source) and thai not in translated
+                    and not (original != original.lower() and re.search(lowercase, source))):
                 raise ValueError(f"Approved term missing: {original} -> {thai}")
 

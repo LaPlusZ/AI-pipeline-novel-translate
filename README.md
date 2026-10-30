@@ -44,6 +44,8 @@ Import an EPUB by replacing the input path. The `import` command prints the book
 
 ## Web novel episodes
 
+To download public chapters from [shadowslave.space](https://shadowslave.space/chapters/1/), run `novel-translator scrape --start 3 --end 5`. This saves `chapter_0003.txt` through `chapter_0005.txt` in `data/input/shadow_slave/` and skips existing files without overwriting them. The command waits one second between page requests. Then run `novel-translator import data/input/shadow_slave` and translate the new chapter range with book ID 3. Review the site's access terms before downloading large ranges.
+
 Put one episode in each UTF-8 TXT file inside a folder named for the series:
 
 ```text
