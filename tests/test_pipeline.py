@@ -9,6 +9,7 @@ import pytest
 from ebooklib import epub
 from sqlalchemy import select
 
+from novel_translator import cli
 from novel_translator.config import Settings
 from novel_translator.db.models import Chapter, ChapterSummary, Character, Chunk, Glossary, Paragraph, TranslationRow
 from novel_translator.db.session import session_factory
@@ -151,6 +152,24 @@ def test_check_export_reports_missing_english_and_name_variants(tmp_path):
     assert "chapter 1 line 5: name spelling for 'Sunny'; use 'ซันนี่'" in issues
     assert "chapter 1 line 7: English-only text (review translation)" in issues
     assert len(issues) == 4
+
+
+def test_deploy_reader_exports_checks_and_deploys_existing_worker(tmp_path, monkeypatch):
+    settings, factory = setup(tmp_path)
+    source = tmp_path / "story.txt"
+    source.write_text("Chapter 1\n\nHello world.", encoding="utf-8")
+    book_id = import_book(factory, source, settings)
+    translate_book(factory, book_id, 1, 1, settings, FakeCloud(), None)
+    calls = []
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "npx" if name == "npx" else None)
+    monkeypatch.setattr(cli.subprocess, "run", lambda args, check: calls.append((args, check)))
+    site = tmp_path / "site"
+    cli.deploy_reader(book_id=book_id, worker="existing-worker", output=tmp_path / "output", site=site)
+    assert (site / "api/chapter/1.txt").is_file()
+    assert calls[0] == (["npx", "--yes", "wrangler@4", "deployments", "list", "--name", "existing-worker"], True)
+    assert calls[1][0][:7] == ["npx", "--yes", "wrangler@4", "deploy", "--name", "existing-worker", "--assets"]
+    assert calls[1][0][7] == str(site.resolve())
 
 
 def test_episode_folder_import_and_append(tmp_path):

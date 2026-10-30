@@ -125,6 +125,14 @@ If the project has an **Access** tab beside **Settings** and Settings says **Del
 2. In the Worker, choose **Access → Protect this Worker behind Access → All traffic** and select that policy. If the login page still offers only **Cloudflare** and says sign-in is restricted to account members, the restriction comes from the Cloudflare identity provider, not necessarily from a policy. Go to **Zero Trust → Access controls → Applications**, open this Worker's Access application, and add **One-time PIN** to its login methods. Keep the exact-email Allow policy attached. Only remove a separate account-member policy if one is actually listed on the application. [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) protects production and preview URLs together. Verify an unlisted email cannot open the placeholder.
 3. On the Worker's **Overview** page, click **New deployment** at the top right. Upload the `data/output/reader_site/` folder as the new static assets and deploy it. The protected production link is the `*.workers.dev` address shown on Overview. Rebuild and use **New deployment** again after an export.
 
+After confirming **All traffic** is protected by the exact-email Access policy, future updates can run as one command:
+
+```powershell
+python -m novel_translator.cli deploy-reader --book-id 3 --worker dark-violet-98b6
+```
+
+This exports all chapters, runs `check-reader`, builds the static site, verifies that the named Worker already exists, then deploys its assets with [Wrangler](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy). It stops before deployment if export or QA fails. Install Node.js for `npx`; before the first update, sign in once with `npx wrangler@4 login`. The command does not change Access rules, so keep them enabled before running it. Exported text and the site folder remain outside Git.
+
 ### Pages Direct Upload
 
 If you created a Pages project, follow [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) instead:

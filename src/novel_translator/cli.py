@@ -1,5 +1,9 @@
 from pathlib import Path
+from datetime import date
 import logging
+import re
+import shutil
+import subprocess
 import typer
 
 from novel_translator.config import load_settings
@@ -104,6 +108,34 @@ def check_reader(book_id: int = typer.Option(...), path: Path = Path("data/outpu
     typer.echo(f"Reader check: {len(issues)} issue(s)")
     if issues:
         raise typer.Exit(code=1)
+
+
+@app.command("deploy-reader")
+def deploy_reader(book_id: int = typer.Option(...), worker: str = typer.Option(...),
+                  output: Path = Path("data/output"), site: Path = Path("data/output/reader_site")):
+    """Export, check, build, and deploy to an existing Cloudflare Worker."""
+    if len(worker) > 63 or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", worker):
+        raise ValueError("Invalid Cloudflare Worker name")
+    factory = session_factory(load_settings().database_url)
+    paths = export_book(factory, book_id, output)
+    if not paths:
+        raise ValueError(f"Book {book_id} has no chapters to publish")
+    folder = paths[0].parent
+    issues = check_export(factory, book_id, folder)
+    for issue in issues:
+        typer.echo(issue)
+    if issues:
+        typer.echo(f"Deployment stopped: {len(issues)} reader issue(s)")
+        raise typer.Exit(code=1)
+    count = build_reader_site(folder, site)
+    npx = shutil.which("npx")
+    if not npx:
+        raise ValueError("Node.js and npx are required to deploy; install Node.js first")
+    wrangler = [npx, "--yes", "wrangler@4"]
+    subprocess.run([*wrangler, "deployments", "list", "--name", worker], check=True)
+    subprocess.run([*wrangler, "deploy", "--name", worker, "--assets", str(site.resolve()),
+                    "--compatibility-date", date.today().isoformat(), "--keep-vars", "--no-autoconfig"], check=True)
+    typer.echo(f"Deployed {count} chapters to existing Worker {worker}")
 
 
 if __name__ == "__main__":
