@@ -4,7 +4,7 @@ import json
 from threading import Thread
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 import pytest
 from ebooklib import epub
 from sqlalchemy import select
@@ -24,6 +24,7 @@ from novel_translator.memory.names import approve_name, normalize_names
 from novel_translator.pipeline.orchestrator import import_book, resume_book, translate_book
 from novel_translator.pipeline.validator import validate
 from novel_translator.reader_server import build_reader_site, group_chapters, make_handler
+from novel_translator.review_server import make_review_handler
 from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
 
 
@@ -99,6 +100,50 @@ def test_reader_serves_exported_chapters_only(tmp_path):
         thread.join()
 
 
+def test_review_saves_translation_without_changing_source_and_rejects_stale_edits(tmp_path):
+    settings, factory = setup(tmp_path)
+    source = tmp_path / "story.txt"
+    source.write_text("Chapter 1\n\nA quiet morning.", encoding="utf-8")
+    book_id = import_book(factory, source, settings)
+    translate_book(factory, book_id, 1, 1, settings, FakeCloud(), None)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_review_handler(factory, book_id))
+    thread = Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(base + "/api/review/1") as response:
+            paragraph = json.load(response)["paragraphs"][0]
+        assert paragraph["source"] == "A quiet morning."
+        assert paragraph["translation"] == "ไทย A quiet morning."
+        url = base + f"/api/review/1/{paragraph['id']}"
+        body = json.dumps({"text": "เช้าที่เงียบสงบ", "expected": paragraph["translation"]}).encode("utf-8")
+        request = Request(url, body, {"Content-Type": "application/json"}, method="POST")
+        with urlopen(request) as response:
+            assert json.load(response)["text"] == "เช้าที่เงียบสงบ"
+        with factory() as session:
+            assert session.get(Paragraph, paragraph["id"]).text == "A quiet morning."
+        exported = export_book(factory, book_id, tmp_path / "out")
+        assert "เช้าที่เงียบสงบ" in exported[0].read_text(encoding="utf-8")
+        with pytest.raises(HTTPError) as error:
+            urlopen(request)
+        assert error.value.code == 409
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(base + f"/api/review/2/{paragraph['id']}", body,
+                            {"Content-Type": "application/json"}, method="POST"))
+        assert error.value.code == 404
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(url, body, {"Content-Type": "application/json", "Origin": "https://evil.example"}, method="POST"))
+        assert error.value.code == 403
+        with pytest.raises(HTTPError) as error:
+            urlopen(Request(url, json.dumps({"text": "  ", "expected": "เช้าที่เงียบสงบ"}).encode(),
+                            {"Content-Type": "application/json"}, method="POST"))
+        assert error.value.code == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
 def test_reader_sections_leave_unknown_chapters_unassigned():
     sections = group_chapters([1, 2, 3, 4, 5], [
         {"title": "บทที่ 1", "start": 1, "end": 2},
@@ -124,6 +169,8 @@ def test_build_reader_site_contains_only_exported_chapters(tmp_path):
     assert (site / "api/chapter/2.txt").read_text(encoding="utf-8") == "ตอนที่ 2\n\nเนื้อหา"
     assert not (site / "complete.txt").exists()
     assert b"reader.js" in (site / "index.html").read_bytes()
+    assert not (site / "review.html").exists()
+    assert not (site / "review.js").exists()
     (chapters / "chapter_0002.txt").unlink()
     (chapters / "chapter_0003.txt").write_text("ใหม่", encoding="utf-8")
     assert build_reader_site(chapters, site) == 1

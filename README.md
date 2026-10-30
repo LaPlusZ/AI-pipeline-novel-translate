@@ -97,6 +97,18 @@ The command opens `http://127.0.0.1:8765/` in your browser. Use the chapter list
 
 The chapter list supports collapsible section headings. Set the real section ranges in `config/reader_sections.json` when they are known. For example, `{"shadow_slave": [{"title": "บทที่ 1: ชื่อบท", "start": 1, "end": 25}]}` puts episodes 1–25 under that heading; any episodes outside defined ranges appear under "ยังไม่จัดบท". Restart the reader after editing this file.
 
+## Review and edit translations
+
+Open the local side-by-side editor for a translated book:
+
+```powershell
+python -m novel_translator.cli review --book-id 3
+```
+
+It opens `http://127.0.0.1:8766/`. Select an episode, compare each English paragraph with its Thai translation, edit the Thai text, and click **บันทึก** for that paragraph. Changes are saved directly in the local SQLite database; the English source stays unchanged. Untranslated paragraphs cannot be edited here. Stop the server with Ctrl+C. The editor binds to your computer only and is not included in the static site for friends.
+
+After editing, run `python -m novel_translator.cli export --book-id 3` to refresh the local reading files. Run `deploy-reader` to export, check, rebuild, and publish an updated protected site when ready. Keep a backup of the database before large editing sessions; this interface does not keep revision history.
+
 ## Share the reader with selected friends
 
 Check the exported chapters before building the site:

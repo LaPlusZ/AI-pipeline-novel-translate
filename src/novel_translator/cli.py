@@ -15,6 +15,7 @@ from novel_translator.llm.clients import CloudClient, LocalClient
 from novel_translator.memory.names import approve_name
 from novel_translator.pipeline.orchestrator import import_book, resume_book, status_book, translate_book
 from novel_translator.reader_server import build_reader_site, serve_reader
+from novel_translator.review_server import serve_review
 
 app = typer.Typer(no_args_is_help=True)
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -90,6 +91,12 @@ def export(book_id: int = typer.Option(...), combined: bool = False, allow_incom
 def read(path: Path = Path("data/output/shadow_slave"), port: int = 8765):
     """Open a local reader for exported chapter TXT files."""
     serve_reader(path, port)
+
+
+@app.command()
+def review(book_id: int = typer.Option(...), port: int = 8766):
+    """Compare source and translation, then edit saved paragraphs locally."""
+    serve_review(session_factory(load_settings().database_url), book_id, port)
 
 
 @app.command("build-reader")

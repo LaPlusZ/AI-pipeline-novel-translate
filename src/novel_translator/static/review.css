@@ -1,0 +1,25 @@
+:root { font-family: "Leelawadee UI", Tahoma, sans-serif; color: #25302b; background: #f7f5ef; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+.topbar { padding: 28px max(24px, calc((100vw - 1300px)/2)); background: #e7eee7; display: flex; justify-content: space-between; align-items: end; gap: 24px; }
+.eyebrow { color: #52755d; font-size: 11px; font-weight: 700; letter-spacing: .15em; }
+h1 { margin: 7px 0; font-size: clamp(25px, 3vw, 37px); }
+.topbar p { margin: 0; color: #58675c; }
+label { font-weight: 700; }
+select { margin-left: 8px; padding: 9px 12px; border: 1px solid #a5b5a8; border-radius: 8px; background: white; font: inherit; }
+main { max-width: 1348px; margin: auto; padding: 24px; }
+.hint { margin: 0 0 14px; color: #58675c; }
+#status { min-height: 1.5em; color: #52755d; font-weight: 700; }
+.columns, .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+.columns { padding: 0 16px 8px; color: #58675c; }
+.pair { border-top: 1px solid #d6ded4; padding: 20px 16px; }
+.source { white-space: pre-wrap; line-height: 1.7; margin: 0; font-family: Georgia, serif; font-size: 17px; overflow-wrap: anywhere; }
+.translation { min-width: 0; }
+textarea { display: block; width: 100%; min-height: 130px; resize: vertical; padding: 12px; border: 1px solid #bdcbbf; border-radius: 8px; background: #fff; color: #25302b; font: 17px/1.7 "Leelawadee UI", Tahoma, sans-serif; }
+textarea:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid #52755d; outline-offset: 2px; }
+.actions { display: flex; align-items: center; gap: 12px; margin-top: 9px; }
+button { padding: 8px 18px; border: 0; border-radius: 7px; background: #52755d; color: white; cursor: pointer; font: inherit; }
+button:disabled { background: #abb9ad; cursor: default; }
+.note { color: #58675c; font-size: 13px; }
+.note.error { color: #a33b35; }
+@media (max-width: 720px) { .topbar { align-items: start; flex-direction: column; } .columns { display: none; } .pair { grid-template-columns: 1fr; } .source::before { content: "ต้นฉบับ"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } .translation::before { content: "คำแปลภาษาไทย"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } }

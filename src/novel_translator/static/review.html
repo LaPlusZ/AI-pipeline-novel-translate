@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ตรวจคำแปล · Novel Translator</title>
+  <link rel="stylesheet" href="review.css">
+  <script src="review.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div><span class="eyebrow">NOVEL TRANSLATOR</span><h1>ตรวจและแก้คำแปล</h1><p id="bookTitle">กำลังโหลด…</p></div>
+    <label>เลือกตอน <select id="chapterSelect" aria-label="เลือกตอน"></select></label>
+  </header>
+  <main>
+    <p class="hint">เทียบต้นฉบับกับคำแปล แล้วกดบันทึกในย่อหน้าที่แก้ ข้อมูลจะเก็บในฐานข้อมูลบนเครื่อง หลังแก้เสร็จให้ export และ deploy ใหม่</p>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div class="columns" aria-hidden="true"><strong>ต้นฉบับ</strong><strong>คำแปลภาษาไทย</strong></div>
+    <div id="paragraphs"></div>
+  </main>
+</body>
+</html>

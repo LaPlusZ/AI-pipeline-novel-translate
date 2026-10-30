@@ -1,0 +1,114 @@
+const select = document.getElementById("chapterSelect");
+const paragraphs = document.getElementById("paragraphs");
+const status = document.getElementById("status");
+let requestNumber = 0;
+let currentChapter = null;
+let saving = 0;
+const hasUnsaved = () => [...paragraphs.querySelectorAll("textarea")]
+  .some((field) => !field.disabled && field.value !== field.dataset.saved);
+
+async function jsonResponse(response) {
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "โหลดข้อมูลไม่สำเร็จ");
+  return data;
+}
+
+async function loadChapter(number) {
+  const request = ++requestNumber;
+  status.textContent = `กำลังโหลดตอนที่ ${number}…`;
+  try {
+    const data = await jsonResponse(await fetch(`api/review/${number}`));
+    if (request !== requestNumber) return;
+    const fragment = document.createDocumentFragment();
+    for (const item of data.paragraphs) {
+      const pair = document.createElement("section");
+      pair.className = "pair";
+      const source = document.createElement("p");
+      source.className = "source";
+      source.textContent = item.source;
+      const translation = document.createElement("div");
+      translation.className = "translation";
+      const field = document.createElement("textarea");
+      field.value = item.translation ?? "";
+      field.dataset.saved = field.value;
+      field.setAttribute("aria-label", `คำแปลย่อหน้า ${item.id}`);
+      if (item.translation === null) {
+        field.disabled = true;
+        field.placeholder = "ยังไม่ได้แปลย่อหน้านี้";
+      }
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "บันทึก";
+      button.disabled = item.translation === null;
+      const note = document.createElement("span");
+      note.className = "note";
+      field.addEventListener("input", () => {
+        button.disabled = item.translation === null || field.value === item.translation;
+        note.textContent = field.value === item.translation ? "" : "ยังไม่ได้บันทึก";
+        note.classList.remove("error");
+      });
+      button.addEventListener("click", async () => {
+        saving++;
+        button.disabled = true;
+        field.disabled = true;
+        note.textContent = "กำลังบันทึก…";
+        try {
+          const result = await jsonResponse(await fetch(`api/review/${number}/${item.id}`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: field.value, expected: item.translation })
+          }));
+          item.translation = result.text;
+          field.value = result.text;
+          field.dataset.saved = result.text;
+          note.textContent = "บันทึกแล้ว";
+          note.classList.remove("error");
+        } catch (error) {
+          note.textContent = error.message;
+          note.classList.add("error");
+        } finally {
+          saving--;
+          field.disabled = false;
+          button.disabled = field.value === item.translation;
+        }
+      });
+      actions.append(button, note);
+      translation.append(field, actions);
+      pair.append(source, translation);
+      fragment.append(pair);
+    }
+    paragraphs.replaceChildren(fragment);
+    currentChapter = number;
+    status.textContent = `ตอนที่ ${number} · ${data.paragraphs.length} ย่อหน้า`;
+  } catch (error) {
+    if (request === requestNumber) status.textContent = error.message;
+  }
+}
+
+select.addEventListener("change", () => {
+  if (saving) {
+    select.value = currentChapter;
+    status.textContent = "รอบันทึกให้เสร็จก่อนเปลี่ยนตอน";
+    return;
+  }
+  if (hasUnsaved() && !confirm("มีคำแปลที่ยังไม่ได้บันทึก ต้องการเปลี่ยนตอนหรือไม่?")) {
+    select.value = currentChapter;
+    return;
+  }
+  loadChapter(Number(select.value));
+});
+window.addEventListener("beforeunload", (event) => {
+  if (saving || hasUnsaved()) event.preventDefault();
+});
+fetch("api/review.json").then(jsonResponse).then((data) => {
+  document.getElementById("bookTitle").textContent = data.book;
+  for (const number of data.chapters) {
+    const option = document.createElement("option");
+    option.value = number;
+    option.textContent = `ตอนที่ ${number}`;
+    select.append(option);
+  }
+  if (data.chapters.length) loadChapter(data.chapters[0]);
+  else status.textContent = "ยังไม่มีตอนในเล่มนี้";
+}).catch((error) => { status.textContent = error.message; });
