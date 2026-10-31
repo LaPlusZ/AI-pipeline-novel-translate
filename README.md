@@ -99,6 +99,29 @@ The chapter list supports collapsible section headings. Set the real section ran
 
 ## Review and edit translations
 
+### Book-specific translation style
+
+Run `python -m novel_translator.cli review --book-id 3` and open **สำนวนประจำเรื่องและตัวอย่างที่อนุมัติ**.
+Enter a style guide (up to 2,000 characters), for example contemporary Thai narration, concise action,
+natural dialogue, and preservation of sarcasm without added details. Add up to five English/Thai examples
+(up to 1,500 characters per language per example), then click **อนุมัติและบันทึกสำนวน**.
+Each paragraph also has **ใช้เป็นตัวอย่างสำนวน**, which copies the source and current editor text into
+the style form for review; saving the style form approves these copies without changing the translation.
+Examples are snapshots: later paragraph edits do not change them. Edit or remove them in the style panel.
+Clear the guide and remove all examples, then save, to disable the custom style.
+
+Saved style is scoped to the book and included in subsequent translation requests, including cloud-only
+mode and local models. Already completed chunks are skipped as before; export does not rewrite prose.
+Avoid changing the style during an active translation job, as the next chunk picks up the saved settings.
+Approved style is retained when reference context is trimmed and adds input tokens; short examples keep
+costs down. Source meaning, approved terms, IDs and completeness take priority over stylistic preferences.
+This local editor and its style settings are not published in the shared reader. No provider call is made
+when saving settings, and literary quality still needs evaluation on actual translations.
+
+Migration: before the first command with this version, back up the SQLite file. Opening the database
+adds the `book_styles` table through `create_all`; existing tables and translations are unchanged.
+No backfill is needed. For rollback, use the previous code and leave this table in place; it is ignored.
+
 To start or retry translation from a local dashboard, run:
 
 ```powershell

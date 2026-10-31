@@ -118,7 +118,14 @@ async function loadChapter(number) {
           button.disabled = field.value === item.translation;
         }
       });
-      actions.append(button, historyButton, note);
+      const exampleButton = document.createElement("button");
+      exampleButton.type = "button";
+      exampleButton.textContent = "ใช้เป็นตัวอย่างสำนวน";
+      exampleButton.disabled = item.translation === null;
+      exampleButton.addEventListener("click", () => {
+        if (window.addStyleExample) window.addStyleExample(item.source, field.value);
+      });
+      actions.append(button, historyButton, exampleButton, note);
       translation.append(field, actions, history);
       pair.append(source, translation);
       fragment.append(pair);

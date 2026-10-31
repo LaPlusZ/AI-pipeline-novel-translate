@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="review.css">
   <script src="review.js" defer></script>
   <script src="memory.js" defer></script>
+  <script src="style.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -14,6 +15,20 @@
     <label>เลือกตอน <select id="chapterSelect" aria-label="เลือกตอน"></select></label>
   </header>
   <main>
+    <details id="stylePanel" class="memory-panel">
+      <summary>สำนวนประจำเรื่องและตัวอย่างที่อนุมัติ</summary>
+      <p>ใช้กับงานแปลครั้งถัดไป ตอนที่แปลเสร็จแล้วไม่เปลี่ยน ตัวอย่างช่วยกำหนดสำนวนและเพิ่มปริมาณข้อความที่ส่งให้โมเดล</p>
+      <form id="styleForm">
+        <fieldset id="styleFields" disabled>
+          <label for="styleGuide">แนวสำนวน (ไม่เกิน 2,000 ตัวอักษร)</label>
+          <textarea id="styleGuide" maxlength="2000" placeholder="ภาษาร่วมสมัย บรรยายกระชับ บทสนทนาเป็นธรรมชาติ รักษามุกประชด ไม่เติมรายละเอียดเอง"></textarea>
+          <p>ตัวอย่างอังกฤษ–ไทยที่คุณอนุมัติ สูงสุด 5 คู่ คู่ละไม่เกิน 1,500 ตัวอักษรต่อภาษา</p>
+          <div id="styleExamples"></div>
+          <div class="actions"><button id="styleAdd" type="button">เพิ่มตัวอย่าง</button><button type="submit">อนุมัติและบันทึกสำนวน</button></div>
+        </fieldset>
+        <p id="styleStatus" role="status"></p>
+      </form>
+    </details>
     <details class="memory-panel">
       <summary>ชื่อตัวละครและศัพท์เฉพาะ</summary>
       <p>เลือกชื่อจากรายการหรือเพิ่มรายการใหม่ ตรวจตัวอย่างก่อนบันทึก แล้ว export อีกครั้งเพื่อปรับชื่อในไฟล์อ่าน</p>

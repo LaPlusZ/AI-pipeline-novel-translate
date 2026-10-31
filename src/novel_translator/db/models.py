@@ -15,6 +15,14 @@ class Book(Base):
     chapters: Mapped[list["Chapter"]] = relationship(order_by="Chapter.number", cascade="all, delete-orphan")
 
 
+class BookStyle(Base):
+    __tablename__ = "book_styles"
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"), primary_key=True)
+    guide: Mapped[str] = mapped_column(Text, default="")
+    examples: Mapped[str] = mapped_column(Text, default="[]")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
 class Chapter(Base):
     __tablename__ = "chapters"
     __table_args__ = (UniqueConstraint("book_id", "number"),)

@@ -3,6 +3,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from novel_translator.db.models import ChapterSummary, Character, Glossary
+from novel_translator.memory.style import get_style
 
 
 def build_context(session: Session, book_id: int, chapter_number: int, targets: list[tuple[str, str]],
@@ -17,7 +18,10 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
     glossary = list(dict.fromkeys([*glossary, *((c["name"], c["thai_name"]) for c in characters if c["thai_name"])]))
     summaries = list(session.scalars(select(ChapterSummary).where(ChapterSummary.book_id == book_id, ChapterSummary.chapter_number < chapter_number).order_by(ChapterSummary.chapter_number.desc()).limit(4)))
     context = dict(glossary=glossary, mandatory_glossary=mandatory_glossary, characters=characters, previous_summary=summaries[0].summary if summaries and summaries[0].chapter_number == chapter_number - 1 else "", rolling_summary=" ".join(s.summary for s in reversed(summaries)), reference_before=before, reference_after=after, targets=targets)
-    # Trim reference material first; targets are never truncated.
+    style = get_style(session, book_id)
+    if style["guide"] or style["examples"]:
+        context["style"] = style
+    # Trim reference material first; targets and approved style are never truncated.
     while len(json.dumps(context, ensure_ascii=False)) // 4 > budget and (context["reference_before"] or context["reference_after"] or context["rolling_summary"]):
         if context["reference_after"]:
             context["reference_after"].pop()

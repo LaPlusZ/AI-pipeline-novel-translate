@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from novel_translator.db.models import Book, Chapter, Character, Glossary, Paragraph, TranslationRevision, TranslationRow
 from novel_translator.memory.names import normalize_names
+from novel_translator.memory.style import get_style, save_style
 
 
 STATIC = Path(__file__).with_name("static")
@@ -51,11 +52,16 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                 return self.respond(403, {"error": "Local browser only"})
             path = urlsplit(self.path).path
             static = {"/": ("review.html", "text/html"), "/review.css": ("review.css", "text/css"),
-                      "/review.js": ("review.js", "text/javascript"), "/memory.js": ("memory.js", "text/javascript")}
+                      "/review.js": ("review.js", "text/javascript"), "/memory.js": ("memory.js", "text/javascript"),
+                      "/style.js": ("style.js", "text/javascript")}
             if path in static:
                 name, kind = static[path]
                 return self.respond(200, (STATIC / name).read_bytes(), kind)
             with factory() as session:
+                if path == "/api/style":
+                    if session.get(Book, book_id) is None:
+                        return self.respond(404, {"error": "Book not found"})
+                    return self.respond(200, get_style(session, book_id))
                 if path == "/api/review.json":
                     book = session.get(Book, book_id)
                     if book is None:
@@ -99,7 +105,7 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
             path = urlsplit(self.path).path
             restore = RESTORE_PATH.fullmatch(path)
             match = restore or SAVE_PATH.fullmatch(path)
-            if match is None and path not in ("/api/memory", "/api/memory/preview"):
+            if match is None and path not in ("/api/style", "/api/memory", "/api/memory/preview"):
                 return self.respond(404, {"error": "Not found"})
             origin = self.headers.get("Origin")
             host = self.headers.get("Host")
@@ -117,6 +123,15 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                 data = json.loads(self.rfile.read(size))
             except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "Invalid request"})
+            if path == "/api/style":
+                try:
+                    return self.respond(200, save_style(factory, book_id, data))
+                except ValueError as exc:
+                    return self.respond(400, {"error": str(exc)})
+                except LookupError as exc:
+                    return self.respond(404, {"error": str(exc)})
+                except RuntimeError as exc:
+                    return self.respond(409, {"error": str(exc)})
             if path in ("/api/memory", "/api/memory/preview"):
                 return self.memory_request(path, data)
             if not isinstance(data, dict) or not isinstance(data.get("expected"), str) or (
