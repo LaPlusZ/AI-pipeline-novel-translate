@@ -64,6 +64,7 @@ async function loadChapter(number) {
             restore.type = "button";
             restore.textContent = "คืนข้อความนี้";
             restore.addEventListener("click", async () => {
+              if (field.disabled) return;
               if (field.value !== item.translation && !confirm("ข้อความที่ยังไม่ได้บันทึกจะหายไป ย้อนกลับหรือไม่?")) return;
               saving++;
               restore.disabled = true;
@@ -127,6 +128,15 @@ async function loadChapter(number) {
       });
       actions.append(button, historyButton, exampleButton, note);
       translation.append(field, actions, history);
+      if (item.translation !== null) translation.append(window.revisionTools({
+        number, item, field,
+        busy: (active) => {
+          saving += active ? 1 : -1;
+          field.disabled = active;
+          historyButton.disabled = active;
+          button.disabled = active || field.value === item.translation;
+        }
+      }));
       pair.append(source, translation);
       fragment.append(pair);
     }

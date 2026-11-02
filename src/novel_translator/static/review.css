@@ -40,5 +40,11 @@ button:disabled { background: #abb9ad; cursor: default; }
 #styleFields { border: 0; margin: 14px 0 0; padding: 0; min-width: 0; }
 .style-example { border-top: 1px solid #d6ded4; margin-top: 16px; padding-top: 12px; }
 .style-example label { display: block; margin: 8px 0; }
+.revision-tools { margin-top: 16px; border: 1px solid #bdcbbf; border-radius: 8px; padding: 12px; }
+.revision-tools summary { cursor: pointer; font-weight: 700; }
+.revision-tools label { display: block; margin: 12px 0; }
+.revision-tools input { display: block; width: 100%; padding: 9px; font: inherit; }
+.revision-tools select { max-width: 100%; margin-left: 0; }
+.suggestion-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; padding: 10px; background: #e7eee7; }
 @media (max-width: 720px) { .memory-layout { grid-template-columns: 1fr; } }
 @media (max-width: 720px) { .topbar { align-items: start; flex-direction: column; } .columns { display: none; } .pair { grid-template-columns: 1fr; } .source::before { content: "ต้นฉบับ"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } .translation::before { content: "คำแปลภาษาไทย"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } }

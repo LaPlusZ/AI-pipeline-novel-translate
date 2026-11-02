@@ -99,6 +99,20 @@ The chapter list supports collapsible section headings. Set the real section ran
 
 ## Review and edit translations
 
+In the local editor, open **เกลาสำนวน / แปลใหม่เฉพาะย่อหน้า** under a translated paragraph.
+Choose fluency polishing, dialogue adjustment, or fresh translation, optionally add an instruction,
+then click **ขอคำแนะนำจากโมเดล**. This calls the configured `CLOUD_MODEL` through `CLOUD_BASE_URL`
+and incurs the provider's normal charges. It uses the English source, current editor draft, nearby
+source paragraphs, approved names/terms and saved book style. Save style changes before requesting.
+The preview shows before/after text, model and token usage; usage is recorded in SQLite.
+Click **ใช้คำแนะนำในช่องแก้ไข**, review it, then **บันทึก** to save with the existing revision history.
+Discarding the suggestion keeps the previous prose. A request never replaces a saved translation.
+Only one suggestion request runs at a time in this editor. Failed validation is shown without an
+automatic retry. Provider-level connection/rate-limit retries may still occur as in normal translation.
+Deterministic validation checks paragraph IDs and required terms, not literary accuracy; compare
+meaning with the English before saving. Re-export and deploy after accepting edits to update readers.
+No schema migration is needed for this feature. It uses the existing usage and revision tables.
+
 ### Book-specific translation style
 
 Run `python -m novel_translator.cli review --book-id 3` and open **สำนวนประจำเรื่องและตัวอย่างที่อนุมัติ**.

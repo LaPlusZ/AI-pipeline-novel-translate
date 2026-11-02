@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import webbrowser
+from threading import BoundedSemaphore
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -15,12 +16,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from novel_translator.db.models import Book, Chapter, Character, Glossary, Paragraph, TranslationRevision, TranslationRow
 from novel_translator.memory.names import normalize_names
 from novel_translator.memory.style import get_style, save_style
+from novel_translator.pipeline.revision import suggest_revision
 
 
 STATIC = Path(__file__).with_name("static")
 CHAPTER_PATH = re.compile(r"/api/review/(\d+)")
 SAVE_PATH = re.compile(r"/api/review/(\d+)/(\d+)")
 RESTORE_PATH = re.compile(r"/api/review/(\d+)/(\d+)/restore")
+SUGGEST_PATH = re.compile(r"/api/review/(\d+)/(\d+)/suggest")
 
 
 def backup_database(factory: sessionmaker[Session], output: Path = Path("data/backups")) -> Path:
@@ -34,7 +37,8 @@ def backup_database(factory: sessionmaker[Session], output: Path = Path("data/ba
     return path
 
 
-def make_review_handler(factory: sessionmaker[Session], book_id: int):
+def make_review_handler(factory: sessionmaker[Session], book_id: int, client_factory=None, context_budget=1600):
+    suggestion_lock = BoundedSemaphore(1)
     class ReviewHandler(BaseHTTPRequestHandler):
         def respond(self, status: int, payload: dict | bytes, content_type: str = "application/json"):
             body = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -54,6 +58,7 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
             static = {"/": ("review.html", "text/html"), "/review.css": ("review.css", "text/css"),
                       "/review.js": ("review.js", "text/javascript"), "/memory.js": ("memory.js", "text/javascript"),
                       "/style.js": ("style.js", "text/javascript")}
+            static["/revision.js"] = ("revision.js", "text/javascript")
             if path in static:
                 name, kind = static[path]
                 return self.respond(200, (STATIC / name).read_bytes(), kind)
@@ -104,7 +109,8 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
         def do_POST(self):
             path = urlsplit(self.path).path
             restore = RESTORE_PATH.fullmatch(path)
-            match = restore or SAVE_PATH.fullmatch(path)
+            suggestion = SUGGEST_PATH.fullmatch(path)
+            match = suggestion or restore or SAVE_PATH.fullmatch(path)
             if match is None and path not in ("/api/style", "/api/memory", "/api/memory/preview"):
                 return self.respond(404, {"error": "Not found"})
             origin = self.headers.get("Origin")
@@ -123,6 +129,25 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
                 data = json.loads(self.rfile.read(size))
             except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "Invalid request"})
+            if suggestion:
+                if client_factory is None:
+                    return self.respond(503, {"error": "Revision provider is not configured"})
+                if not suggestion_lock.acquire(blocking=False):
+                    return self.respond(429, {"error": "รอคำแนะนำปัจจุบันให้เสร็จก่อน"})
+                try:
+                    result = suggest_revision(factory, book_id, *map(int, suggestion.groups()), data,
+                                              client_factory, context_budget)
+                    return self.respond(200, result)
+                except ValueError as exc:
+                    return self.respond(400, {"error": str(exc)})
+                except LookupError as exc:
+                    return self.respond(404, {"error": str(exc)})
+                except RuntimeError as exc:
+                    return self.respond(409, {"error": str(exc)})
+                except Exception:
+                    return self.respond(502, {"error": "เรียกโมเดลไม่สำเร็จ ตรวจการตั้งค่า provider และลองใหม่"})
+                finally:
+                    suggestion_lock.release()
             if path == "/api/style":
                 try:
                     return self.respond(200, save_style(factory, book_id, data))
@@ -219,12 +244,17 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int):
 
 
 def serve_review(factory: sessionmaker[Session], book_id: int, port: int = 8766):
+    from novel_translator.config import load_settings
+    from novel_translator.llm.clients import CloudClient
+    settings = load_settings()
     with factory() as session:
         if session.get(Book, book_id) is None:
             raise ValueError(f"Unknown book ID {book_id}")
     backup = backup_database(factory)
     print(f"Database backup: {backup}")
-    with ThreadingHTTPServer(("127.0.0.1", port), make_review_handler(factory, book_id)) as server:
+    client_factory = lambda: CloudClient(settings.cloud_api_key, settings.cloud_model, settings.cloud_base_url)
+    with ThreadingHTTPServer(("127.0.0.1", port), make_review_handler(factory, book_id, client_factory,
+                                                                  settings.context_tokens)) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"Translation review: {url} (Ctrl+C to stop)")
         webbrowser.open(url)
