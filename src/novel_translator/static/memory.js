@@ -1,6 +1,26 @@
 const memory = (id) => document.getElementById(id);
 const memoryForm = memory("memoryForm");
 let selectedOriginal = null;
+function voiceRule(rule = {}) {
+  if (memory("voiceRules").children.length >= 10) return;
+  const row = document.createElement("div"); row.className = "voice-rule";
+  for (const [key, title] of [["counterpart", "เมื่อพูดกับ"], ["self", "แทนตัวเองว่า"], ["other", "เรียกอีกฝ่ายว่า"], ["tone", "น้ำเสียง"], ["start", "เริ่มตอน"], ["end", "ถึงตอน (ว่าง = ต่อไป)"]]) {
+    const label = document.createElement("label"); label.textContent = title;
+    const field = document.createElement("input"); field.dataset.key = key;
+    if (["start", "end"].includes(key)) { field.type = "number"; field.min = "1"; field.step = "1"; }
+    else field.maxLength = 255;
+    field.required = ["counterpart", "start"].includes(key);
+    field.value = rule[key] ?? (key === "start" ? 1 : "");
+    label.append(field); row.append(label);
+  }
+  const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "ลบกฎ";
+  remove.addEventListener("click", () => row.remove()); row.append(remove); memory("voiceRules").append(row);
+}
+function showVoice(kind) {
+  memory("voiceFields").hidden = kind !== "character";
+  memory("voiceFields").querySelectorAll("input, textarea, button").forEach((field) => { field.disabled = kind !== "character"; });
+}
+memory("voiceAdd").addEventListener("click", () => voiceRule());
 
 function memoryData() {
   return {
@@ -9,11 +29,19 @@ function memoryData() {
     thai: memory("memoryThai").value.trim(),
     aliases: memory("memoryKind").value === "character"
       ? memory("memoryAliases").value.split(",").map((part) => part.trim()).filter(Boolean) : [],
-    approved: memory("memoryApproved").checked
+    approved: memory("memoryApproved").checked,
+    ...(memory("memoryKind").value === "character" ? {
+      voice: memory("memoryVoice").value,
+      voice_rules: [...memory("voiceRules").children].map((row) => Object.fromEntries(
+        [...row.querySelectorAll("input")].map((field) => [field.dataset.key,
+          ["start", "end"].includes(field.dataset.key) ? (field.value ? Number(field.value) : null) : field.value])))
+    } : {})
   };
 }
 function clearMemory() {
   memoryForm.reset();
+  memory("voiceRules").replaceChildren();
+  showVoice("character");
   selectedOriginal = null;
   memory("memoryOriginal").readOnly = false;
   memory("memoryExamples").replaceChildren();
@@ -26,6 +54,9 @@ function selectMemory(kind, item) {
   memory("memoryOriginal").value = kind === "character" ? item.name : item.term;
   memory("memoryThai").value = item.thai;
   memory("memoryAliases").value = (item.aliases || []).join(", ");
+  memory("memoryVoice").value = item.voice || "";
+  (item.voice_rules || []).forEach(voiceRule);
+  showVoice(kind);
   memory("memoryApproved").checked = item.approved;
   memory("memoryOriginal").readOnly = true;
   selectedOriginal = memory("memoryOriginal").value;
@@ -57,6 +88,7 @@ memory("memoryKind").addEventListener("change", () => {
   clearMemory();
   memory("memoryKind").value = kind;
   memory("aliasesLabel").hidden = kind !== "character";
+  showVoice(kind);
 });
 memory("memoryNew").addEventListener("click", clearMemory);
 memory("memoryPreview").addEventListener("click", async () => {

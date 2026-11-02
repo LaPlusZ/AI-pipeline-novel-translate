@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from novel_translator.db.models import Book, Chapter, Character, Glossary, Paragraph, TranslationRevision, TranslationRow
 from novel_translator.memory.names import normalize_names
 from novel_translator.memory.style import get_style, save_style
+from novel_translator.memory.voice import read_voice, write_voice
 from novel_translator.pipeline.revision import suggest_revision
 
 
@@ -78,7 +79,8 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                     characters = list(session.scalars(select(Character).where(Character.book_id == book_id).order_by(Character.name)))
                     glossary = list(session.scalars(select(Glossary).where(Glossary.book_id == book_id).order_by(Glossary.term)))
                     return self.respond(200, {"characters": [
-                        {"name": c.name, "thai": c.thai_name, "aliases": json.loads(c.aliases), "approved": c.approved}
+                        {"name": c.name, "thai": c.thai_name, "aliases": json.loads(c.aliases), "approved": c.approved,
+                         "voice": read_voice(c.speech_notes)[0], "voice_rules": read_voice(c.speech_notes)[1]}
                         for c in characters], "glossary": [
                         {"term": g.term, "thai": g.thai, "approved": g.approved} for g in glossary]})
                 if match := CHAPTER_PATH.fullmatch(path):
@@ -207,6 +209,12 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                     or len(aliases) > 30 or (kind == "glossary" and aliases)):
                 return self.respond(400, {"error": "Check name, Thai spelling, and aliases"})
             original, thai = original.strip(), thai.strip()
+            voice_notes = None
+            if kind == "character" and ("voice" in data or "voice_rules" in data):
+                try:
+                    voice_notes = write_voice(data.get("voice", ""), data.get("voice_rules", []))
+                except ValueError as exc:
+                    return self.respond(400, {"error": str(exc)})
             aliases = list(dict.fromkeys(a.strip() for a in aliases))
             if path == "/api/memory/preview":
                 if kind == "glossary":
@@ -232,6 +240,8 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                         row = Character(book_id=book_id, name=original, source_chapter=1)
                         session.add(row)
                     row.thai_name, row.aliases, row.approved = thai, json.dumps(aliases, ensure_ascii=False), approved
+                    if voice_notes is not None:
+                        row.speech_notes = voice_notes
                 else:
                     row = session.scalar(select(Glossary).where(Glossary.book_id == book_id, Glossary.term == original))
                     if row is None:

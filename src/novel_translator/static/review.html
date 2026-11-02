@@ -40,6 +40,12 @@
           <label>ต้นฉบับ <input id="memoryOriginal" required maxlength="255"></label>
           <label>คำไทย <input id="memoryThai" required maxlength="255"></label>
           <label id="aliasesLabel">ชื่อเรียกอื่น คั่นด้วยเครื่องหมายจุลภาค <input id="memoryAliases"></label>
+          <div id="voiceFields">
+            <label>ลักษณะการพูด <textarea id="memoryVoice" maxlength="2000" placeholder="เช่น พูดห้วน ประชด ไม่ใช้คำสุภาพกับคนสนิท"></textarea></label>
+            <p>กฎตามคู่สนทนา: ใช้เฉพาะช่วงตอนที่กำหนด เมื่อรู้ว่าใครพูดกับใคร หากหลายกฎทับกัน ควรแก้ให้ชัดเจนก่อนอนุมัติ</p>
+            <div id="voiceRules"></div>
+            <button id="voiceAdd" type="button">เพิ่มกฎสรรพนาม</button>
+          </div>
           <label class="approve"><input id="memoryApproved" type="checkbox" checked> อนุมัติ</label>
           <div class="actions"><button id="memoryPreview" type="button">ดูตัวอย่าง</button><button type="submit">บันทึก</button><button id="memoryNew" type="button">รายการใหม่</button></div>
           <p id="memoryStatus" role="status"></p><div id="memoryExamples"></div>

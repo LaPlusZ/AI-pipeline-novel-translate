@@ -67,6 +67,17 @@ Use the book ID printed by import. To add an episode later, create `chapter_0004
 
 ## Character name consistency
 
+The local review editor's **ชื่อตัวละครและศัพท์เฉพาะ** panel now includes character voice notes
+and up to ten conversation-partner rules. Each rule specifies who the character talks to, self/other
+pronouns and/or tone, a starting chapter, and an optional ending chapter. Approve the character and
+save. Notes and active rules guide future translation and paragraph suggestions, not export replacements.
+Avoid overlapping contradictory rules. Rules apply only when speaker and partner are established;
+the model is instructed not to guess their identity. Nearby source paragraphs also select relevant
+characters, so a character mentioned just before a pronoun can provide context.
+Profiles use a versioned JSON value in the existing `speech_notes` column, with legacy plain text still
+readable. No schema migration is needed. Back up SQLite before editing profiles; older application
+versions may show the JSON as raw speech notes if rolled back. Existing name approvals remain valid.
+
 Approve preferred spellings before translating new episodes. Add observed misspellings as `--alias`; export will normalize only explicitly approved names and aliases:
 
 ```powershell
