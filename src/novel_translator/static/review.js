@@ -23,6 +23,7 @@ async function loadChapter(number) {
     for (const item of data.paragraphs) {
       const pair = document.createElement("section");
       pair.className = "pair";
+      pair.id = `paragraph-${item.id}`;
       const source = document.createElement("p");
       source.className = "source";
       source.textContent = item.source;
@@ -30,6 +31,7 @@ async function loadChapter(number) {
       translation.className = "translation";
       const field = document.createElement("textarea");
       field.value = item.translation ?? "";
+      field.dataset.paragraphId = item.id;
       field.dataset.saved = field.value;
       field.setAttribute("aria-label", `คำแปลย่อหน้า ${item.id}`);
       if (item.translation === null) {
@@ -142,6 +144,7 @@ async function loadChapter(number) {
     }
     paragraphs.replaceChildren(fragment);
     currentChapter = number;
+    if (window.setQualityChapter) window.setQualityChapter(number, data.paragraphs);
     status.textContent = `ตอนที่ ${number} · ${data.paragraphs.length} ย่อหน้า`;
   } catch (error) {
     if (request === requestNumber) status.textContent = error.message;

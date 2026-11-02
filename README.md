@@ -121,6 +121,23 @@ The chapter list supports collapsible section headings. Set the real section ran
 
 ## Review and edit translations
 
+### Quality review queue
+
+Open **จุดที่ควรตรวจในตอนนี้** in the local editor and click **ตรวจความหมายและสำนวนของตอนนี้**.
+Save pending paragraph edits first. This checks saved translations through the configured provider in
+batches of up to five paragraphs (additional billed calls), using source context, character voices,
+approved terms and style. A batch above 40,000 combined source/translation characters is rejected.
+Findings distinguish accuracy concerns (omission, negation, numbers, speaker, pronouns, meaning) from
+fluency preferences, with possible/likely confidence, exact source/translation evidence, Thai reasoning
+and suggestions. Click a finding to jump to its paragraph and use the existing editor/revision tools.
+The server rejects unknown IDs and evidence that does not match the submitted paragraphs. This does
+not establish that a concern is valid; human review is required, even if no concerns are found.
+No translation is changed by checking. Token usage is recorded. Results stay in the current page and
+clear when changing chapters or refreshing. Changed drafts are marked as potentially stale when edited
+or when opening their finding; run the check again after saving. Stop takes effect after the current
+billed request. Failures show partial coverage, never a complete pass; the existing results remain visible.
+No schema migration or hosted-reader deployment is needed for this local editor feature.
+
 In the local editor, open **เกลาสำนวน / แปลใหม่เฉพาะย่อหน้า** under a translated paragraph.
 Choose fluency polishing, dialogue adjustment, or fresh translation, optionally add an instruction,
 then click **ขอคำแนะนำจากโมเดล**. This calls the configured `CLOUD_MODEL` through `CLOUD_BASE_URL`

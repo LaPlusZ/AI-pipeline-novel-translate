@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ตรวจคำแปล · Novel Translator</title>
   <link rel="stylesheet" href="review.css">
-  <script src="review.js" defer></script>
   <script src="revision.js" defer></script>
+  <script src="quality.js" defer></script>
+  <script src="review.js" defer></script>
   <script src="memory.js" defer></script>
   <script src="style.js" defer></script>
 </head>
@@ -54,6 +55,13 @@
     </details>
     <p class="hint">เทียบต้นฉบับกับคำแปล แล้วกดบันทึกในย่อหน้าที่แก้ ข้อมูลจะเก็บในฐานข้อมูลบนเครื่อง หลังแก้เสร็จให้ export และ deploy ใหม่</p>
     <p id="status" role="status" aria-live="polite"></p>
+    <details class="memory-panel" open>
+      <summary>จุดที่ควรตรวจในตอนนี้</summary>
+      <p>โมเดลช่วยหาความหมายตกหล่น คำปฏิเสธ ตัวเลข ผู้พูด สรรพนาม และสำนวน ผลตรวจเป็นข้อสงสัยให้คนตรวจต่อ ไม่รับรองว่าคำแปลถูกทั้งหมด</p>
+      <p>ตรวจคำแปลที่บันทึกแล้ว ครั้งละไม่เกิน 5 ย่อหน้า มีค่า API ตามโมเดลที่ตั้งค่าไว้ ผลตรวจเก็บเฉพาะหน้านี้</p>
+      <div class="actions"><button id="qualityRun" type="button" disabled>ตรวจความหมายและสำนวนของตอนนี้</button><button id="qualityStop" type="button" disabled>หยุดหลังคำขอปัจจุบัน</button></div>
+      <p id="qualityStatus" role="status"></p><div id="qualityFindings"></div>
+    </details>
     <div class="columns" aria-hidden="true"><strong>ต้นฉบับ</strong><strong>คำแปลภาษาไทย</strong></div>
     <div id="paragraphs"></div>
   </main>

@@ -18,6 +18,7 @@ from novel_translator.memory.names import normalize_names
 from novel_translator.memory.style import get_style, save_style
 from novel_translator.memory.voice import read_voice, write_voice
 from novel_translator.pipeline.revision import suggest_revision
+from novel_translator.pipeline.quality import check_quality
 
 
 STATIC = Path(__file__).with_name("static")
@@ -25,6 +26,7 @@ CHAPTER_PATH = re.compile(r"/api/review/(\d+)")
 SAVE_PATH = re.compile(r"/api/review/(\d+)/(\d+)")
 RESTORE_PATH = re.compile(r"/api/review/(\d+)/(\d+)/restore")
 SUGGEST_PATH = re.compile(r"/api/review/(\d+)/(\d+)/suggest")
+CHECK_PATH = re.compile(r"/api/review/(\d+)/check")
 
 
 def backup_database(factory: sessionmaker[Session], output: Path = Path("data/backups")) -> Path:
@@ -60,6 +62,7 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                       "/review.js": ("review.js", "text/javascript"), "/memory.js": ("memory.js", "text/javascript"),
                       "/style.js": ("style.js", "text/javascript")}
             static["/revision.js"] = ("revision.js", "text/javascript")
+            static["/quality.js"] = ("quality.js", "text/javascript")
             if path in static:
                 name, kind = static[path]
                 return self.respond(200, (STATIC / name).read_bytes(), kind)
@@ -112,7 +115,8 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
             path = urlsplit(self.path).path
             restore = RESTORE_PATH.fullmatch(path)
             suggestion = SUGGEST_PATH.fullmatch(path)
-            match = suggestion or restore or SAVE_PATH.fullmatch(path)
+            quality = CHECK_PATH.fullmatch(path)
+            match = quality or suggestion or restore or SAVE_PATH.fullmatch(path)
             if match is None and path not in ("/api/style", "/api/memory", "/api/memory/preview"):
                 return self.respond(404, {"error": "Not found"})
             origin = self.headers.get("Origin")
@@ -131,14 +135,17 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                 data = json.loads(self.rfile.read(size))
             except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "Invalid request"})
-            if suggestion:
+            if suggestion or quality:
                 if client_factory is None:
                     return self.respond(503, {"error": "Revision provider is not configured"})
                 if not suggestion_lock.acquire(blocking=False):
                     return self.respond(429, {"error": "รอคำแนะนำปัจจุบันให้เสร็จก่อน"})
                 try:
-                    result = suggest_revision(factory, book_id, *map(int, suggestion.groups()), data,
-                                              client_factory, context_budget)
+                    if quality:
+                        result = check_quality(factory, book_id, int(quality.group(1)), data, client_factory, context_budget)
+                    else:
+                        result = suggest_revision(factory, book_id, *map(int, suggestion.groups()), data,
+                                                  client_factory, context_budget)
                     return self.respond(200, result)
                 except ValueError as exc:
                     return self.respond(400, {"error": str(exc)})

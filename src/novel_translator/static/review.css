@@ -46,5 +46,8 @@ button:disabled { background: #abb9ad; cursor: default; }
 .revision-tools input { display: block; width: 100%; padding: 9px; font: inherit; }
 .revision-tools select { max-width: 100%; margin-left: 0; }
 .suggestion-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; padding: 10px; background: #e7eee7; }
+.quality-finding { border-top: 1px solid #bdcbbf; padding: 14px 0; overflow-wrap: anywhere; }
+.quality-finding p { white-space: pre-wrap; }
+.pair { scroll-margin-top: 20px; }
 @media (max-width: 720px) { .memory-layout { grid-template-columns: 1fr; } }
 @media (max-width: 720px) { .topbar { align-items: start; flex-direction: column; } .columns { display: none; } .pair { grid-template-columns: 1fr; } .source::before { content: "ต้นฉบับ"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } .translation::before { content: "คำแปลภาษาไทย"; display: block; margin-bottom: 6px; color: #58675c; font: bold 13px "Leelawadee UI", Tahoma, sans-serif; } }

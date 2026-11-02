@@ -1,4 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
 
 
 class Translation(BaseModel):
@@ -31,4 +32,20 @@ class EntityResponse(BaseModel):
 
 class SummaryResponse(BaseModel):
     summary: str
+
+
+class QualityFinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paragraph_id: str
+    category: Literal["omission", "negation", "number", "speaker", "pronoun", "meaning", "fluency"]
+    confidence: Literal["possible", "likely"]
+    source_quote: str = Field(min_length=1, max_length=2000)
+    translation_quote: str = Field(max_length=2000)
+    reason: str = Field(min_length=1, max_length=2000)
+    suggestion: str = Field(min_length=1, max_length=2000)
+
+
+class QualityReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    findings: list[QualityFinding] = Field(max_length=30)
 
