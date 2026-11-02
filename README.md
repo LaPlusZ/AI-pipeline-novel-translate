@@ -79,6 +79,17 @@ Approved names are included in later translation prompts. This fixes name spelli
 
 ## Workflow and storage
 
+Translation context now includes up to two earlier saved English/Thai paragraph pairs (bounded to
+1,500 characters per language), plus earlier chapter summaries. Future chapters are never included.
+References are trimmed to the context budget; the budget does not truncate translation targets or
+approved style. In cloud-only mode, a missing chapter summary is generated after translation using
+the configured translation provider, with roughly one additional billed request per chapter. Set
+`continuity_summaries: false` in `config/settings.yaml` to disable these additional summary requests.
+Existing summaries and earlier translations are still used. Summary failures are logged and do not
+undo completed translations; rerunning the chapter range retries missing summaries. Chapters over
+60,000 source characters skip cloud summarization with a warning. Token usage is recorded, including
+summary responses that fail validation. No schema change is required.
+
 `init` creates SQLite tables. Import stores ordered chapters, paragraphs, stable paragraph IDs, hashes, and chunks. Chunking targets 1,000 estimated tokens and caps at 1,200, splitting only between paragraphs. A paragraph above the cap raises an explicit error. The fallback count is roughly one token per four characters; tune `config/settings.yaml` for a model's tokenizer if needed. Optional nearby paragraphs are reference-only. Context includes approved glossary terms, relevant character profiles, and summaries from earlier chapters only. Ollama suggestions are unapproved by default; approve entries in SQLite or a future review interface before they become mandatory.
 
 The cloud response must be JSON with `paragraphs: [{paragraph_id, text}]`. The validator checks IDs, order, nonempty translations, and approved terms. Each completed chunk and its usage record commit in one transaction. `running` and `failed` chunks are retried on resume; completed chunks are skipped. Reimport of an unchanged path is idempotent, while changed source bytes raise an error. A crash after the provider bills but before SQLite commits can cause a second billed request.

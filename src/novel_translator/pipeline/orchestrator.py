@@ -159,13 +159,23 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                         dbchunk.error = str(exc)[:2000]
                     failed += 1
                     raise
-            if local:
+            summarizer = local or (cloud if settings.continuity_summaries and hasattr(cloud, "summarize") else None)
+            if summarizer:
                 with factory() as session:
                     exists = session.scalar(select(ChapterSummary).where(ChapterSummary.chapter_id == chapter.id))
                 if not exists:
-                    summary = local.summarize("\n\n".join(p.text for p in paras))
-                    with factory.begin() as session:
-                        session.add(ChapterSummary(chapter_id=chapter.id, book_id=book_id, chapter_number=chapter.number, summary=summary.summary))
+                    try:
+                        summary = summarizer.summarize("\n\n".join(p.text for p in paras))
+                        with factory.begin() as session:
+                            session.add(ChapterSummary(chapter_id=chapter.id, book_id=book_id, chapter_number=chapter.number, summary=summary.summary))
+                    except Exception:
+                        log.warning("Chapter %s summary unavailable; translations are retained", chapter.number)
+                    finally:
+                        if summarizer is cloud:
+                            usage = getattr(cloud, "usage", (0, 0))
+                            with factory.begin() as session:
+                                session.add(LLMUsage(chunk_id=None, book_id=book_id, provider="cloud", model=cloud.model,
+                                    input_tokens=usage[0], output_tokens=usage[1]))
         with factory.begin() as session:
             session.get(TranslationJob, job_id).status = "completed"
     except Exception:

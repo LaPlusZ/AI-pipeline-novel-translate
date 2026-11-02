@@ -1,8 +1,8 @@
 import json
 import re
-from sqlalchemy import select
+from sqlalchemy import select, or_, and_
 from sqlalchemy.orm import Session
-from novel_translator.db.models import ChapterSummary, Character, Glossary
+from novel_translator.db.models import Chapter, Paragraph, TranslationRow, ChapterSummary, Character, Glossary
 from novel_translator.memory.style import get_style
 
 
@@ -18,16 +18,27 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
     glossary = list(dict.fromkeys([*glossary, *((c["name"], c["thai_name"]) for c in characters if c["thai_name"])]))
     summaries = list(session.scalars(select(ChapterSummary).where(ChapterSummary.book_id == book_id, ChapterSummary.chapter_number < chapter_number).order_by(ChapterSummary.chapter_number.desc()).limit(4)))
     context = dict(glossary=glossary, mandatory_glossary=mandatory_glossary, characters=characters, previous_summary=summaries[0].summary if summaries and summaries[0].chapter_number == chapter_number - 1 else "", rolling_summary=" ".join(s.summary for s in reversed(summaries)), reference_before=before, reference_after=after, targets=targets)
+    first = session.scalar(select(Paragraph).where(Paragraph.stable_id == targets[0][0])) if targets else None
+    if first:
+        previous = session.execute(select(Paragraph.text, TranslationRow.text).join(Chapter)
+            .join(TranslationRow, TranslationRow.paragraph_id == Paragraph.id).where(Chapter.book_id == book_id,
+                or_(Chapter.number < chapter_number, and_(Chapter.number == chapter_number,
+                    Paragraph.number < first.number))).order_by(Chapter.number.desc(), Paragraph.number.desc()).limit(2)).all()
+        context["previous_translations"] = [{"source": source[-1500:], "thai": thai[-1500:]} for source, thai in reversed(previous)]
     style = get_style(session, book_id)
     if style["guide"] or style["examples"]:
         context["style"] = style
     # Trim reference material first; targets and approved style are never truncated.
-    while len(json.dumps(context, ensure_ascii=False)) // 4 > budget and (context["reference_before"] or context["reference_after"] or context["rolling_summary"]):
+    while len(json.dumps(context, ensure_ascii=False)) // 4 > budget and (context["reference_before"] or context["reference_after"] or context["rolling_summary"] or context.get("previous_translations") or context["previous_summary"]):
         if context["reference_after"]:
             context["reference_after"].pop()
         elif context["reference_before"]:
             context["reference_before"].pop(0)
-        else:
+        elif context["rolling_summary"]:
             context["rolling_summary"] = context["rolling_summary"][:len(context["rolling_summary"]) // 2]
+        elif context.get("previous_translations"):
+            context["previous_translations"].pop(0)
+        else:
+            context["previous_summary"] = context["previous_summary"][:len(context["previous_summary"]) // 2]
     return context
 
