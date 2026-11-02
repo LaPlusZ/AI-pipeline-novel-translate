@@ -1,0 +1,52 @@
+"""Retry only failed paragraphs and retain validated results until the chunk is complete."""
+import logging
+from novel_translator.pipeline.validator import validate, validate_structure
+from novel_translator.schemas import TranslationResponse
+
+log = logging.getLogger(__name__)
+
+
+def translate_with_repairs(cloud, context, max_attempts, record_usage):
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+    targets = context["targets"]
+    pending = list(targets)
+    accepted = {}
+    feedback = []
+    terms = context["mandatory_glossary"]
+    for attempt in range(max_attempts):
+        request = {**context, "targets": pending}
+        if feedback:
+            request["repair"] = {"errors": feedback}
+        try:
+            try:
+                response = cloud.translate(request)
+            finally:
+                record_usage(*getattr(cloud, "usage", (0, 0)))
+        except ValueError:
+            feedback = [{"paragraph_id": pid, "reason": "Response was not valid translation JSON. Return exactly the requested IDs in order with Thai text."}
+                        for pid, _ in pending]
+        else:
+            try:
+                validate_structure(response, pending)
+            except ValueError as exc:
+                # ID or ordering errors make the entire returned batch ambiguous.
+                feedback = [{"paragraph_id": pid, "reason": str(exc)[:2000]} for pid, _ in pending]
+            else:
+                feedback = []
+                for item, target in zip(response.paragraphs, pending):
+                    try:
+                        validate(TranslationResponse(paragraphs=[item]), [target], terms)
+                    except ValueError as exc:
+                        feedback.append({"paragraph_id": item.paragraph_id, "reason": str(exc)[:2000],
+                                         "previous_translation": item.text[:6000]})
+                    else:
+                        accepted[item.paragraph_id] = item
+                pending = [(pid, source) for pid, source in pending if pid not in accepted]
+                if not pending:
+                    merged = TranslationResponse(paragraphs=[accepted[pid] for pid, _ in targets])
+                    validate(merged, targets, terms)
+                    return merged
+        log.warning("Translation attempt %s failed validation; %s paragraphs require repair", attempt + 1, len(pending))
+    details = "; ".join(f"{error['paragraph_id']}: {error['reason']}" for error in feedback)
+    raise ValueError(f"Translation validation failed after {max_attempts} attempts: {details}")

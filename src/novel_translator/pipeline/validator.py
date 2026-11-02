@@ -2,7 +2,7 @@ import re
 from novel_translator.schemas import TranslationResponse
 
 
-def validate(response: TranslationResponse, targets: list[tuple[str, str]], terms: list[tuple[str, str]] = ()) -> None:
+def validate_structure(response: TranslationResponse, targets: list[tuple[str, str]]) -> None:
     expected = [id for id, _ in targets]
     actual = [p.paragraph_id for p in response.paragraphs]
     if len(actual) != len(set(actual)):
@@ -11,6 +11,10 @@ def validate(response: TranslationResponse, targets: list[tuple[str, str]], term
         raise ValueError(f"Paragraph IDs mismatch: missing={set(expected)-set(actual)}, unexpected={set(actual)-set(expected)}")
     if actual != expected:
         raise ValueError("Paragraph order changed")
+
+
+def validate(response: TranslationResponse, targets: list[tuple[str, str]], terms: list[tuple[str, str]] = ()) -> None:
+    validate_structure(response, targets)
     for source, translated in zip((text for _, text in targets), (p.text for p in response.paragraphs)):
         if source.strip() and not translated.strip():
             raise ValueError("Nonempty source has empty translation")

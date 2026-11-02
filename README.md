@@ -90,6 +90,19 @@ Approved names are included in later translation prompts. This fixes name spelli
 
 ## Workflow and storage
 
+During translation, validation retries now retain valid paragraphs in memory and request only failed
+paragraphs, with their validation errors and previous draft. The model receives the approved style,
+names and context again. Invalid JSON or ambiguous IDs/order require the entire currently requested
+batch again with explicit feedback. `max_attempts` includes the first attempt (default three rounds).
+Every merged chunk is validated for IDs, order and required terms before translations are committed.
+If repairs exhaust the limit, no partial chunk is saved; resume retries that chunk. Provider transport
+failures still follow the existing provider retry behavior, not the validation-repair loop.
+Usage reported for each attempt is recorded separately, including failed validation attempts. This
+improves accounting but cannot capture tokens a provider never reports, such as a lost response.
+These repairs apply to translate/resume/dashboard jobs; editor suggestions remain explicit single
+requests. Local text validation is deferred to the caller so valid sibling paragraphs can be retained.
+No schema change or reader deployment is needed.
+
 Translation context now includes up to two earlier saved English/Thai paragraph pairs (bounded to
 1,500 characters per language), plus earlier chapter summaries. Future chapters are never included.
 References are trimmed to the context budget; the budget does not truncate translation targets or
@@ -103,7 +116,7 @@ summary responses that fail validation. No schema change is required.
 
 `init` creates SQLite tables. Import stores ordered chapters, paragraphs, stable paragraph IDs, hashes, and chunks. Chunking targets 1,000 estimated tokens and caps at 1,200, splitting only between paragraphs. A paragraph above the cap raises an explicit error. The fallback count is roughly one token per four characters; tune `config/settings.yaml` for a model's tokenizer if needed. Optional nearby paragraphs are reference-only. Context includes approved glossary terms, relevant character profiles, and summaries from earlier chapters only. Ollama suggestions are unapproved by default; approve entries in SQLite or a future review interface before they become mandatory.
 
-The cloud response must be JSON with `paragraphs: [{paragraph_id, text}]`. The validator checks IDs, order, nonempty translations, and approved terms. Each completed chunk and its usage record commit in one transaction. `running` and `failed` chunks are retried on resume; completed chunks are skipped. Reimport of an unchanged path is idempotent, while changed source bytes raise an error. A crash after the provider bills but before SQLite commits can cause a second billed request.
+The cloud response must be JSON with `paragraphs: [{paragraph_id, text}]`. The validator checks IDs, order, nonempty translations, and approved terms. Each completed chunk's translations commit in one transaction; usage is recorded per attempt independently. `running` and `failed` chunks are retried on resume; completed chunks are skipped. Reimport of an unchanged path is idempotent, while changed source bytes raise an error. A crash after the provider bills but before SQLite commits can cause a second billed request.
 
 `status` reports chunk counts and recorded token usage. `export` writes numbered chapter files in source order under `data/output/<book_name>/`; `--combined` also writes `complete.txt`. Incomplete chapters fail export unless explicitly skipped.
 

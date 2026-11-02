@@ -12,7 +12,7 @@ from novel_translator.db.models import Book, Chapter, ChapterSummary, Character,
 from novel_translator.ingestion.chunker import chunk_paragraphs
 from novel_translator.ingestion.parsers import parse_input
 from novel_translator.memory.context import build_context
-from novel_translator.pipeline.validator import validate
+from novel_translator.pipeline.repair import translate_with_repairs
 from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
 
 log = logging.getLogger(__name__)
@@ -133,23 +133,17 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                                             [(p.stable_id, p.text) for p in paras[max(0, first-2):first]],
                                             [(p.stable_id, p.text) for p in paras[last+1:last+3]], settings.context_tokens)
                 try:
-                    for attempt in range(settings.max_attempts):
-                        try:
-                            response = cloud.translate(context)
-                            validate(response, targets, context["mandatory_glossary"])
-                            break
-                        except (ValueError, json.JSONDecodeError):
-                            if attempt + 1 == settings.max_attempts:
-                                raise
+                    def record_usage(inputs, outputs):
+                        with factory.begin() as usage_session:
+                            usage_session.add(LLMUsage(chunk_id=chunk.id, book_id=book_id, provider="cloud", model=cloud.model,
+                                                       input_tokens=inputs, output_tokens=outputs))
+                    response = translate_with_repairs(cloud, context, settings.max_attempts, record_usage)
                     with factory.begin() as session:
                         for item in response.paragraphs:
                             session.add(TranslationRow(paragraph_id=by_id[item.paragraph_id].id, chunk_id=chunk.id, text=item.text))
                         dbchunk = session.get(Chunk, chunk.id)
                         dbchunk.status = "completed"
                         dbchunk.error = ""
-                        usage = getattr(cloud, "usage", (0, 0))
-                        session.add(LLMUsage(chunk_id=chunk.id, book_id=book_id, provider="cloud", model=cloud.model,
-                                             input_tokens=usage[0], output_tokens=usage[1]))
                     completed += 1
                     log.info("Chapter %s chunk %s completed", chapter.number, chunk.number)
                 except Exception as exc:
