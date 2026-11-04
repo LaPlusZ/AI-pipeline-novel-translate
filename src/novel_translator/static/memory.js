@@ -17,6 +17,7 @@ function voiceRule(rule = {}) {
   remove.addEventListener("click", () => row.remove()); row.append(remove); memory("voiceRules").append(row);
 }
 function showVoice(kind) {
+  memory("glossaryFields").hidden = kind !== "glossary";
   memory("voiceFields").hidden = kind !== "character";
   memory("voiceFields").querySelectorAll("input, textarea, button").forEach((field) => { field.disabled = kind !== "character"; });
 }
@@ -35,7 +36,7 @@ function memoryData() {
       voice_rules: [...memory("voiceRules").children].map((row) => Object.fromEntries(
         [...row.querySelectorAll("input")].map((field) => [field.dataset.key,
           ["start", "end"].includes(field.dataset.key) ? (field.value ? Number(field.value) : null) : field.value])))
-    } : {})
+    } : { use_when: memory("glossaryUse").value, avoid_when: memory("glossaryAvoid").value })
   };
 }
 function clearMemory() {
@@ -55,6 +56,8 @@ function selectMemory(kind, item) {
   memory("memoryThai").value = item.thai;
   memory("memoryAliases").value = (item.aliases || []).join(", ");
   memory("memoryVoice").value = item.voice || "";
+  memory("glossaryUse").value = item.use_when || "";
+  memory("glossaryAvoid").value = item.avoid_when || "";
   (item.voice_rules || []).forEach(voiceRule);
   showVoice(kind);
   memory("memoryApproved").checked = item.approved;

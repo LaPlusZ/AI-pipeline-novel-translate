@@ -41,6 +41,11 @@
           <label>ต้นฉบับ <input id="memoryOriginal" required maxlength="255"></label>
           <label>คำไทย <input id="memoryThai" required maxlength="255"></label>
           <label id="aliasesLabel">ชื่อเรียกอื่น คั่นด้วยเครื่องหมายจุลภาค <input id="memoryAliases"></label>
+          <div id="glossaryFields" hidden>
+            <label>ใช้คำไทยนี้เมื่อ <textarea id="glossaryUse" maxlength="1000" placeholder="เช่น Rain เป็นชื่อคน"></textarea></label>
+            <label>ยกเว้นเมื่อ <textarea id="glossaryAvoid" maxlength="1000" placeholder="เช่น rain หมายถึงฝน แม้อยู่ต้นประโยค"></textarea></label>
+            <p>เมื่อระบุความหมาย โมเดลจะตรวจความหมายก่อนแปล เพิ่มคำขอ API เฉพาะชุดที่พบศัพท์นี้ เว้นว่างทั้งสองช่องเพื่อใช้ศัพท์แบบเดิม</p>
+          </div>
           <div id="voiceFields">
             <label>ลักษณะการพูด <textarea id="memoryVoice" maxlength="2000" placeholder="เช่น พูดห้วน ประชด ไม่ใช้คำสุภาพกับคนสนิท"></textarea></label>
             <p>กฎตามคู่สนทนา: ใช้เฉพาะช่วงตอนที่กำหนด เมื่อรู้ว่าใครพูดกับใคร หากหลายกฎทับกัน ควรแก้ให้ชัดเจนก่อนอนุมัติ</p>

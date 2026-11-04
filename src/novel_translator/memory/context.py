@@ -2,10 +2,11 @@ import json
 import re
 from sqlalchemy import select, or_, and_
 from sqlalchemy.orm import Session
-from novel_translator.db.models import Chapter, Paragraph, TranslationRow, ChapterSummary, Character, Glossary
+from novel_translator.db.models import Chapter, Paragraph, TranslationRow, ChapterSummary, Character, Glossary, GlossaryRule
 from novel_translator.memory.style import get_style
 from novel_translator.memory.voice import read_voice
 from novel_translator.ingestion.chunker import is_scene_break
+from novel_translator.memory.glossary import contains_term
 
 
 def build_context(session: Session, book_id: int, chapter_number: int, targets: list[tuple[str, str]],
@@ -19,8 +20,13 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
         if is_scene_break(text):
             after = after[:index]
             break
-    source = " ".join(text for _, text in targets).casefold()
-    glossary = [(g.term, g.thai) for g in session.scalars(select(Glossary).where(Glossary.book_id == book_id, Glossary.approved.is_(True), Glossary.source_chapter <= chapter_number).order_by(Glossary.term)) if g.term.casefold() in source]
+    source = " ".join(text for _, text in targets)
+    entries = session.execute(select(Glossary, GlossaryRule).outerjoin(GlossaryRule,
+        GlossaryRule.glossary_id == Glossary.id).where(Glossary.book_id == book_id,
+        Glossary.approved.is_(True), Glossary.source_chapter <= chapter_number).order_by(Glossary.term)).all()
+    glossary = [(g.term, g.thai) for g, rule in entries if rule is None and contains_term(source, g.term)]
+    conditional = [{"term": g.term, "thai": g.thai, "use_when": rule.use_when, "avoid_when": rule.avoid_when}
+                   for g, rule in entries if rule is not None and contains_term(source, g.term)]
     source_text = " ".join(text for _, text in [*before, *targets, *after])
     def mentioned(name: str) -> bool:
         return bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", source_text))
@@ -32,8 +38,12 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
         character["voice_rules"] = [rule for rule in rules if rule["start"] <= chapter_number and
                                     (rule["end"] is None or chapter_number <= rule["end"])]
     glossary = list(dict.fromkeys([*glossary, *((c["name"], c["thai_name"]) for c in characters if c["thai_name"])]))
+    scoped = {rule["term"].casefold() for rule in conditional}
+    glossary = [(term, thai) for term, thai in glossary if term.casefold() not in scoped]
     summaries = list(session.scalars(select(ChapterSummary).where(ChapterSummary.book_id == book_id, ChapterSummary.chapter_number < chapter_number).order_by(ChapterSummary.chapter_number.desc()).limit(4)))
     context = dict(glossary=glossary, mandatory_glossary=mandatory_glossary, characters=characters, previous_summary=summaries[0].summary if summaries and summaries[0].chapter_number == chapter_number - 1 else "", rolling_summary=" ".join(s.summary for s in reversed(summaries)), reference_before=before, reference_after=after, targets=targets)
+    if conditional:
+        context["conditional_glossary"] = conditional
     first = session.scalar(select(Paragraph).where(Paragraph.stable_id == targets[0][0])) if targets else None
     if first:
         earlier = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == first.chapter_id,

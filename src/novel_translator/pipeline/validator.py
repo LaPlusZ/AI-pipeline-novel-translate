@@ -13,9 +13,11 @@ def validate_structure(response: TranslationResponse, targets: list[tuple[str, s
         raise ValueError("Paragraph order changed")
 
 
-def validate(response: TranslationResponse, targets: list[tuple[str, str]], terms: list[tuple[str, str]] = ()) -> None:
+def validate(response: TranslationResponse, targets: list[tuple[str, str]], terms: list[tuple[str, str]] = (),
+             paragraph_terms: dict | None = None) -> None:
     validate_structure(response, targets)
-    for source, translated in zip((text for _, text in targets), (p.text for p in response.paragraphs)):
+    for (paragraph_id, source), item in zip(targets, response.paragraphs):
+        translated = item.text
         if source.strip() and not translated.strip():
             raise ValueError("Nonempty source has empty translation")
         if len(re.findall(r"[A-Za-z]", source)) >= 12 and not re.search(r"[\u0e00-\u0e7f]", translated):
@@ -30,4 +32,7 @@ def validate(response: TranslationResponse, targets: list[tuple[str, str]], term
             if (re.search(pattern, source) and thai not in translated
                     and not (original != original.lower() and re.search(lowercase, source))):
                 raise ValueError(f"Approved term missing: {original} -> {thai}")
+        for original, thai in (paragraph_terms or {}).get(paragraph_id, []):
+            if thai not in translated:
+                raise ValueError(f"Approved term missing for resolved meaning: {original} -> {thai}")
 

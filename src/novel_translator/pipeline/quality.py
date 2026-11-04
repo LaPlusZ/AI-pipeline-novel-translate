@@ -1,8 +1,9 @@
 """Evidence-grounded quality suggestions; never writes translations."""
 from sqlalchemy import select
-from novel_translator.db.models import Chapter, Paragraph, TranslationRow, LLMUsage
+from novel_translator.db.models import Chapter, Paragraph, TranslationRow
 from novel_translator.memory.context import build_context
-from novel_translator.pipeline.revision import RevisionProviderError
+from novel_translator.pipeline.revision import RevisionProviderError, record_review_usage
+from novel_translator.memory.glossary import resolve_glossary
 
 
 def check_quality(factory, book_id, number, data, client_factory, budget=1600):
@@ -37,6 +38,12 @@ def check_quality(factory, book_id, number, data, client_factory, budget=1600):
         client = client_factory()
     except Exception as exc:
         raise RevisionProviderError("Provider configuration failed") from exc
+    sense_usage = [0, 0]
+    def record_senses(inputs, outputs):
+        record_review_usage(factory, book_id, client)
+        sense_usage[0] += inputs
+        sense_usage[1] += outputs
+    context = resolve_glossary(client, context, record_senses)
     try:
         try:
             report = client.review(context)
@@ -53,7 +60,6 @@ def check_quality(factory, book_id, number, data, client_factory, budget=1600):
                 "kind": "style" if finding.category == "fluency" else "accuracy"})
     finally:
         inputs, outputs = client.usage
-        with factory.begin() as session:
-            session.add(LLMUsage(book_id=book_id, chunk_id=None, provider="cloud", model=client.model,
-                input_tokens=inputs, output_tokens=outputs))
-    return {"findings": findings, "model": client.model, "input_tokens": inputs, "output_tokens": outputs}
+        record_review_usage(factory, book_id, client)
+    return {"findings": findings, "model": client.model, "input_tokens": inputs + sense_usage[0],
+            "output_tokens": outputs + sense_usage[1]}

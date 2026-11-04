@@ -2,6 +2,7 @@
 import logging
 from novel_translator.pipeline.validator import validate, validate_structure
 from novel_translator.schemas import TranslationResponse
+from novel_translator.memory.glossary import resolve_glossary
 
 log = logging.getLogger(__name__)
 
@@ -9,6 +10,7 @@ log = logging.getLogger(__name__)
 def translate_with_repairs(cloud, context, max_attempts, record_usage):
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
+    context = resolve_glossary(cloud, context, record_usage)
     targets = context["targets"]
     pending = list(targets)
     accepted = {}
@@ -36,7 +38,7 @@ def translate_with_repairs(cloud, context, max_attempts, record_usage):
                 feedback = []
                 for item, target in zip(response.paragraphs, pending):
                     try:
-                        validate(TranslationResponse(paragraphs=[item]), [target], terms)
+                        validate(TranslationResponse(paragraphs=[item]), [target], terms, context.get("paragraph_glossary"))
                     except ValueError as exc:
                         feedback.append({"paragraph_id": item.paragraph_id, "reason": str(exc)[:2000],
                                          "previous_translation": item.text[:6000]})
@@ -45,7 +47,7 @@ def translate_with_repairs(cloud, context, max_attempts, record_usage):
                 pending = [(pid, source) for pid, source in pending if pid not in accepted]
                 if not pending:
                     merged = TranslationResponse(paragraphs=[accepted[pid] for pid, _ in targets])
-                    validate(merged, targets, terms)
+                    validate(merged, targets, terms, context.get("paragraph_glossary"))
                     return merged
         log.warning("Translation attempt %s failed validation; %s paragraphs require repair", attempt + 1, len(pending))
     details = "; ".join(f"{error['paragraph_id']}: {error['reason']}" for error in feedback)

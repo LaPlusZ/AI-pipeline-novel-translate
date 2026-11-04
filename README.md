@@ -67,6 +67,21 @@ Use the book ID printed by import. To add an episode later, create `chapter_0004
 
 ## Character name consistency
 
+For an ambiguous glossary term, select **ศัพท์เฉพาะ** in the local editor and fill in
+**ใช้คำไทยนี้เมื่อ** and optionally **ยกเว้นเมื่อ**. For example, approve `Rain → เรน`
+when it is a person's name, excluding weather even at the start of a sentence.
+Only batches containing an approved scoped term make an additional provider request to identify
+its meaning. Evidence and target IDs are validated. The resulting per-paragraph glossary is shared
+by the translation prompt and validation retries. Uncertain senses remain conditional rather than
+forcing a spelling. Glossary entries with empty conditions retain their existing behavior.
+This also applies to paragraph suggestions and quality checks. All reported usage is recorded.
+Model disambiguation needs human review and can be wrong.
+
+Before using this version on an existing database, back up the SQLite file. Opening it adds
+`glossary_rules` through `create_all`. Existing glossary rows are retained and need no backfill.
+For rollback, retain the table and use the previous code. Older code ignores the meaning conditions
+and treats those terms using its previous unconditional glossary behavior.
+
 The local review editor's **ชื่อตัวละครและศัพท์เฉพาะ** panel now includes character voice notes
 and up to ten conversation-partner rules. Each rule specifies who the character talks to, self/other
 pronouns and/or tone, a starting chapter, and an optional ending chapter. Approve the character and

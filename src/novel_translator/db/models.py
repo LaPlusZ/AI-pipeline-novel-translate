@@ -100,6 +100,13 @@ class Glossary(Base):
     source_chapter: Mapped[int]
 
 
+class GlossaryRule(Base):
+    __tablename__ = "glossary_rules"
+    glossary_id: Mapped[int] = mapped_column(ForeignKey("glossary.id"), primary_key=True)
+    use_when: Mapped[str] = mapped_column(Text)
+    avoid_when: Mapped[str] = mapped_column(Text, default="")
+
+
 class ChapterSummary(Base):
     __tablename__ = "chapter_summaries"
     __table_args__ = (UniqueConstraint("chapter_id"),)

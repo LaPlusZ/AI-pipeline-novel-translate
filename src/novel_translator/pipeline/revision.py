@@ -4,11 +4,19 @@ from novel_translator.db.models import Chapter, LLMUsage, Paragraph, Translation
 from novel_translator.memory.context import build_context
 from novel_translator.memory.names import normalize_names
 from novel_translator.db.models import Character
+from novel_translator.memory.glossary import resolve_glossary
 from novel_translator.pipeline.validator import validate
 
 
 class RevisionProviderError(Exception):
     pass
+
+
+def record_review_usage(factory, book_id, client):
+    inputs, outputs = client.usage
+    with factory.begin() as session:
+        session.add(LLMUsage(book_id=book_id, chunk_id=None, provider="cloud", model=client.model,
+                             input_tokens=inputs, output_tokens=outputs))
 
 
 def suggest_revision(factory, book_id, number, paragraph_id, data, client_factory, budget=1600):
@@ -41,18 +49,23 @@ def suggest_revision(factory, book_id, number, paragraph_id, data, client_factor
         client = client_factory()
     except Exception as exc:
         raise RevisionProviderError("Provider configuration failed") from exc
+    sense_usage = [0, 0]
+    def record_senses(inputs, outputs):
+        record_review_usage(factory, book_id, client)
+        sense_usage[0] += inputs
+        sense_usage[1] += outputs
+    context = resolve_glossary(client, context, record_senses)
     try:
         try:
             response = client.translate(context)
         except Exception as exc:
             raise RevisionProviderError("Provider request failed") from exc
-        validate(response, targets, context["mandatory_glossary"])
+        validate(response, targets, context["mandatory_glossary"], context.get("paragraph_glossary"))
         text = normalize_names(response.paragraphs[0].text, characters)
         if not text.strip() or len(text) > 50000 or "\x00" in text:
             raise ValueError("Invalid suggestion")
     finally:
         inputs, outputs = client.usage
-        with factory.begin() as session:
-            session.add(LLMUsage(book_id=book_id, chunk_id=None, provider="cloud", model=client.model,
-                                 input_tokens=inputs, output_tokens=outputs))
-    return {"text": text, "model": client.model, "input_tokens": inputs, "output_tokens": outputs}
+        record_review_usage(factory, book_id, client)
+    return {"text": text, "model": client.model, "input_tokens": inputs + sense_usage[0],
+            "output_tokens": outputs + sense_usage[1]}

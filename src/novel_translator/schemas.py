@@ -49,3 +49,17 @@ class QualityReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     findings: list[QualityFinding] = Field(max_length=30)
 
+
+class TermDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paragraph_id: str
+    term: str
+    sense: Literal["apply", "other", "uncertain"]
+    source_quote: str = Field(min_length=1, max_length=2000)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class TermResolution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decisions: list[TermDecision] = Field(max_length=500)
+

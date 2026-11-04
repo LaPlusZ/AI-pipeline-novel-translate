@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from novel_translator.db.models import Book, Chapter, Character, Glossary, Paragraph, TranslationRevision, TranslationRow
+from novel_translator.db.models import Book, Chapter, Character, Glossary, GlossaryRule, Paragraph, TranslationRevision, TranslationRow
 from novel_translator.memory.names import normalize_names
 from novel_translator.memory.style import get_style, save_style
 from novel_translator.memory.voice import read_voice, write_voice
@@ -81,11 +81,14 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                 if path == "/api/memory":
                     characters = list(session.scalars(select(Character).where(Character.book_id == book_id).order_by(Character.name)))
                     glossary = list(session.scalars(select(Glossary).where(Glossary.book_id == book_id).order_by(Glossary.term)))
+                    rules = {g.id: session.get(GlossaryRule, g.id) for g in glossary}
                     return self.respond(200, {"characters": [
                         {"name": c.name, "thai": c.thai_name, "aliases": json.loads(c.aliases), "approved": c.approved,
                          "voice": read_voice(c.speech_notes)[0], "voice_rules": read_voice(c.speech_notes)[1]}
                         for c in characters], "glossary": [
-                        {"term": g.term, "thai": g.thai, "approved": g.approved} for g in glossary]})
+                        {"term": g.term, "thai": g.thai, "approved": g.approved,
+                         "use_when": rules[g.id].use_when if rules[g.id] else "",
+                         "avoid_when": rules[g.id].avoid_when if rules[g.id] else ""} for g in glossary]})
                 if match := CHAPTER_PATH.fullmatch(path):
                     number = int(match.group(1))
                     chapter = session.scalar(select(Chapter).where(Chapter.book_id == book_id, Chapter.number == number))
@@ -216,6 +219,14 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                     or len(aliases) > 30 or (kind == "glossary" and aliases)):
                 return self.respond(400, {"error": "Check name, Thai spelling, and aliases"})
             original, thai = original.strip(), thai.strip()
+            scope = None
+            if kind == "glossary" and ("use_when" in data or "avoid_when" in data):
+                scope = (data.get("use_when", ""), data.get("avoid_when", ""))
+                if any(not isinstance(value, str) or len(value) > 1000 or "\x00" in value for value in scope):
+                    return self.respond(400, {"error": "Meaning conditions must be at most 1,000 characters each"})
+                scope = tuple(value.strip() for value in scope)
+                if scope[1] and not scope[0]:
+                    return self.respond(400, {"error": "Describe when the special meaning applies"})
             voice_notes = None
             if kind == "character" and ("voice" in data or "voice_rules" in data):
                 try:
@@ -255,6 +266,16 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                         row = Glossary(book_id=book_id, term=original, source_chapter=1)
                         session.add(row)
                     row.thai, row.approved = thai, approved
+                    if scope is not None:
+                        session.flush()
+                        rule = session.get(GlossaryRule, row.id)
+                        if scope[0]:
+                            if rule is None:
+                                rule = GlossaryRule(glossary_id=row.id)
+                                session.add(rule)
+                            rule.use_when, rule.avoid_when = scope
+                        elif rule is not None:
+                            session.delete(rule)
             self.respond(200, {"saved": True})
 
     return ReviewHandler
