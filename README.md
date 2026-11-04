@@ -156,6 +156,23 @@ The chapter list supports collapsible section headings. Set the real section ran
 
 ## Review and edit translations
 
+### Reusable system messages
+
+Open **คำแปลข้อความระบบที่ใช้ซ้ำ** in the local editor and click **โหลดรายการข้อความซ้ำ**.
+The panel groups identical bracketed source paragraphs within this book, shows their saved Thai
+variants and counts, and lets you approve an existing variant or enter your preferred wording.
+Saving an approval does not change saved chapters. Later translate/resume/dashboard jobs reuse
+the approved text for exact matches (ignoring outer whitespace), preserving each paragraph ID.
+Changed numbers or wording require a separate approval. Unapprove an entry to stop future reuse.
+Mixed chunks still validate and save atomically. A reused message that conflicts with current basic
+glossary validation stops with an error so its approval can be updated. Human-approved exact text
+takes precedence over automatic sense classification for that message. Reuse itself makes no model
+request. Optional chapter summarization can still make a separate billed request.
+
+Back up the SQLite file before the first command with this version. Opening the database adds
+`approved_messages` through `create_all`, without changing existing tables or translations.
+For rollback, retain the added table and use the older code, which ignores these approvals.
+
 ### Quality review queue
 
 Open **จุดที่ควรตรวจในตอนนี้** in the local editor and click **ตรวจความหมายและสำนวนของตอนนี้**.

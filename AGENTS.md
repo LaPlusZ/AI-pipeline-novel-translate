@@ -24,11 +24,11 @@ Use the module entry point on Windows if Application Control blocks `novel-trans
 
 ## Proposed quality improvements
 
-These numbers refer to the latest pipeline discussion. Items 9–10 are implemented. Items 11–12 are candidates for future work.
+These numbers refer to the latest pipeline discussion. Items 9–11 are implemented. Item 12 is a candidate for future work.
 
 9. Split chunks at explicit scene breaks before applying token limits. Legacy pending chunks split at translation time and retain their original atomic commit. Reference paragraphs and translated pairs stop at scene boundaries.
 10. Match glossary terms by meaning in both prompts and validation, including names that are also ordinary words (such as *Rain*). Approved meaning rules are resolved once per matching batch with validated IDs and evidence. Use the same per-paragraph spellings for prompts and repairs. Record the extra provider usage.
-11. Reuse a human-approved Thai rendering for recurring bracketed system messages.
+11. Reuse a human-approved Thai rendering for recurring bracketed system messages. Exact matches are book-scoped and retain target IDs. Approving a message affects future translation jobs. Check current basic terms before reuse and keep chunk commits atomic.
 12. Review Thai prose across a scene for rhythm and dialogue continuity, then check flagged passages against the English.
 
 ## Delivery

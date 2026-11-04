@@ -1,7 +1,7 @@
 """Retry only failed paragraphs and retain validated results until the chunk is complete."""
 import logging
 from novel_translator.pipeline.validator import validate, validate_structure
-from novel_translator.schemas import TranslationResponse
+from novel_translator.schemas import Translation, TranslationResponse
 from novel_translator.memory.glossary import resolve_glossary
 
 log = logging.getLogger(__name__)
@@ -10,10 +10,18 @@ log = logging.getLogger(__name__)
 def translate_with_repairs(cloud, context, max_attempts, record_usage):
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
-    context = resolve_glossary(cloud, context, record_usage)
     targets = context["targets"]
-    pending = list(targets)
-    accepted = {}
+    context = dict(context)
+    reused = context.pop("approved_messages", {})
+    accepted = {pid: Translation(paragraph_id=pid, text=reused[pid]) for pid, _ in targets if pid in reused}
+    cached_targets = [(pid, text) for pid, text in targets if pid in accepted]
+    if cached_targets:
+        validate(TranslationResponse(paragraphs=list(accepted.values())), cached_targets, context["mandatory_glossary"])
+        log.info("Reused %s approved system messages", len(cached_targets))
+    pending = [(pid, text) for pid, text in targets if pid not in accepted]
+    context = resolve_glossary(cloud, {**context, "targets": pending}, record_usage)
+    if not pending:
+        return TranslationResponse(paragraphs=[accepted[pid] for pid, _ in targets])
     feedback = []
     terms = context["mandatory_glossary"]
     for attempt in range(max_attempts):

@@ -2,11 +2,12 @@ import json
 import re
 from sqlalchemy import select, or_, and_
 from sqlalchemy.orm import Session
-from novel_translator.db.models import Chapter, Paragraph, TranslationRow, ChapterSummary, Character, Glossary, GlossaryRule
+from novel_translator.db.models import ApprovedMessage, Chapter, Paragraph, TranslationRow, ChapterSummary, Character, Glossary, GlossaryRule
 from novel_translator.memory.style import get_style
 from novel_translator.memory.voice import read_voice
 from novel_translator.ingestion.chunker import is_scene_break
 from novel_translator.memory.glossary import contains_term
+from novel_translator.memory.messages import is_system_message
 
 
 def build_context(session: Session, book_id: int, chapter_number: int, targets: list[tuple[str, str]],
@@ -44,6 +45,12 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
     context = dict(glossary=glossary, mandatory_glossary=mandatory_glossary, characters=characters, previous_summary=summaries[0].summary if summaries and summaries[0].chapter_number == chapter_number - 1 else "", rolling_summary=" ".join(s.summary for s in reversed(summaries)), reference_before=before, reference_after=after, targets=targets)
     if conditional:
         context["conditional_glossary"] = conditional
+    messages = {row.source: row.thai for row in session.scalars(select(ApprovedMessage).where(
+        ApprovedMessage.book_id == book_id, ApprovedMessage.approved.is_(True)))}
+    reused = {pid: messages[text.strip()] for pid, text in targets
+              if is_system_message(text) and text.strip() in messages}
+    if reused:
+        context["approved_messages"] = reused
     first = session.scalar(select(Paragraph).where(Paragraph.stable_id == targets[0][0])) if targets else None
     if first:
         earlier = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == first.chapter_id,

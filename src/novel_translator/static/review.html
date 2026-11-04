@@ -10,6 +10,7 @@
   <script src="review.js" defer></script>
   <script src="memory.js" defer></script>
   <script src="style.js" defer></script>
+  <script src="messages.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -57,6 +58,22 @@
           <p id="memoryStatus" role="status"></p><div id="memoryExamples"></div>
         </form>
       </div>
+    </details>
+    <details id="messagesPanel" class="memory-panel">
+      <summary>คำแปลข้อความระบบที่ใช้ซ้ำ</summary>
+      <p>เลือกข้อความในวงเล็บเหลี่ยมที่พบซ้ำ เทียบคำแปลเดิม แล้วอนุมัติข้อความไทยที่จะใช้ในการแปลครั้งถัดไป ข้อความต้นฉบับต้องตรงกันทุกตัวอักษร</p>
+      <button id="messagesRefresh" type="button">โหลดรายการข้อความซ้ำ</button>
+      <form id="messageForm">
+        <fieldset id="messageFields" disabled>
+          <label>ข้อความระบบ <select id="messageSelect"></select></label>
+          <p id="messageSource" class="source"></p>
+          <div id="messageVariants"></div>
+          <label>คำไทยที่เลือก <textarea id="messageThai" required maxlength="10000"></textarea></label>
+          <label class="approve"><input id="messageApproved" type="checkbox"> อนุมัติให้ใช้ซ้ำ</label>
+          <button type="submit">บันทึกคำแปลข้อความระบบ</button>
+        </fieldset>
+        <p id="messageStatus" role="status"></p>
+      </form>
     </details>
     <p class="hint">เทียบต้นฉบับกับคำแปล แล้วกดบันทึกในย่อหน้าที่แก้ ข้อมูลจะเก็บในฐานข้อมูลบนเครื่อง หลังแก้เสร็จให้ export และ deploy ใหม่</p>
     <p id="status" role="status" aria-live="polite"></p>

@@ -17,6 +17,7 @@ from novel_translator.db.models import Book, Chapter, Character, Glossary, Gloss
 from novel_translator.memory.names import normalize_names
 from novel_translator.memory.style import get_style, save_style
 from novel_translator.memory.voice import read_voice, write_voice
+from novel_translator.memory.messages import list_messages, save_message
 from novel_translator.pipeline.revision import suggest_revision
 from novel_translator.pipeline.quality import check_quality
 
@@ -63,10 +64,16 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                       "/style.js": ("style.js", "text/javascript")}
             static["/revision.js"] = ("revision.js", "text/javascript")
             static["/quality.js"] = ("quality.js", "text/javascript")
+            static["/messages.js"] = ("messages.js", "text/javascript")
             if path in static:
                 name, kind = static[path]
                 return self.respond(200, (STATIC / name).read_bytes(), kind)
             with factory() as session:
+                if path == "/api/messages":
+                    try:
+                        return self.respond(200, {"messages": list_messages(session, book_id)})
+                    except LookupError as exc:
+                        return self.respond(404, {"error": str(exc)})
                 if path == "/api/style":
                     if session.get(Book, book_id) is None:
                         return self.respond(404, {"error": "Book not found"})
@@ -120,7 +127,7 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
             suggestion = SUGGEST_PATH.fullmatch(path)
             quality = CHECK_PATH.fullmatch(path)
             match = quality or suggestion or restore or SAVE_PATH.fullmatch(path)
-            if match is None and path not in ("/api/style", "/api/memory", "/api/memory/preview"):
+            if match is None and path not in ("/api/style", "/api/messages", "/api/memory", "/api/memory/preview"):
                 return self.respond(404, {"error": "Not found"})
             origin = self.headers.get("Origin")
             host = self.headers.get("Host")
@@ -160,9 +167,10 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                     return self.respond(502, {"error": "เรียกโมเดลไม่สำเร็จ ตรวจการตั้งค่า provider และลองใหม่"})
                 finally:
                     suggestion_lock.release()
-            if path == "/api/style":
+            if path in ("/api/style", "/api/messages"):
                 try:
-                    return self.respond(200, save_style(factory, book_id, data))
+                    save = save_style if path == "/api/style" else save_message
+                    return self.respond(200, save(factory, book_id, data))
                 except ValueError as exc:
                     return self.respond(400, {"error": str(exc)})
                 except LookupError as exc:

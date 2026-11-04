@@ -107,6 +107,17 @@ class GlossaryRule(Base):
     avoid_when: Mapped[str] = mapped_column(Text, default="")
 
 
+class ApprovedMessage(Base):
+    __tablename__ = "approved_messages"
+    __table_args__ = (UniqueConstraint("book_id", "source"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))
+    source: Mapped[str] = mapped_column(Text)
+    thai: Mapped[str] = mapped_column(Text)
+    approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
 class ChapterSummary(Base):
     __tablename__ = "chapter_summaries"
     __table_args__ = (UniqueConstraint("chapter_id"),)
