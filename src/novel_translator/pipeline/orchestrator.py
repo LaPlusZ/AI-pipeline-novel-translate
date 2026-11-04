@@ -9,11 +9,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from novel_translator.config import Settings
 from novel_translator.db.models import Book, Chapter, ChapterSummary, Character, Chunk, Glossary, LLMUsage, Paragraph, TranslationJob, TranslationRow
-from novel_translator.ingestion.chunker import chunk_paragraphs
+from novel_translator.ingestion.chunker import chunk_paragraphs, is_scene_break, split_scenes
 from novel_translator.ingestion.parsers import parse_input
 from novel_translator.memory.context import build_context
 from novel_translator.pipeline.repair import translate_with_repairs
-from novel_translator.schemas import EntityResponse, SummaryResponse, TranslationResponse
+from novel_translator.pipeline.validator import validate
+from novel_translator.schemas import EntityResponse, SummaryResponse, Translation, TranslationResponse
 
 log = logging.getLogger(__name__)
 
@@ -122,22 +123,31 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                 targets = [(id, by_id[id].text) for id in ids]
                 if digest("\n".join(text for _, text in targets)) != chunk.source_hash:
                     raise ValueError(f"Source changed for chunk {chunk.id}")
-                first, last = paras.index(by_id[ids[0]]), paras.index(by_id[ids[-1]])
                 with factory.begin() as session:
                     dbchunk = session.get(Chunk, chunk.id)
                     dbchunk.status = "running"
                     dbchunk.attempts += 1
                     dbchunk.error = ""
                     dbchunk.model_version = cloud.model
-                    context = build_context(session, book_id, chapter.number, targets,
-                                            [(p.stable_id, p.text) for p in paras[max(0, first-2):first]],
-                                            [(p.stable_id, p.text) for p in paras[last+1:last+3]], settings.context_tokens)
                 try:
                     def record_usage(inputs, outputs):
                         with factory.begin() as usage_session:
                             usage_session.add(LLMUsage(chunk_id=chunk.id, book_id=book_id, provider="cloud", model=cloud.model,
                                                        input_tokens=inputs, output_tokens=outputs))
-                    response = translate_with_repairs(cloud, context, settings.max_attempts, record_usage)
+                    translated = []
+                    for group in split_scenes(targets):
+                        if len(group) == 1 and is_scene_break(group[0][1]):
+                            translated.append(Translation(paragraph_id=group[0][0], text=group[0][1]))
+                            continue
+                        first = paras.index(by_id[group[0][0]])
+                        last = paras.index(by_id[group[-1][0]])
+                        with factory() as session:
+                            context = build_context(session, book_id, chapter.number, group,
+                                [(p.stable_id, p.text) for p in paras[max(0, first-2):first]],
+                                [(p.stable_id, p.text) for p in paras[last+1:last+3]], settings.context_tokens)
+                        translated.extend(translate_with_repairs(cloud, context, settings.max_attempts, record_usage).paragraphs)
+                    response = TranslationResponse(paragraphs=translated)
+                    validate(response, targets)
                     with factory.begin() as session:
                         for item in response.paragraphs:
                             session.add(TranslationRow(paragraph_id=by_id[item.paragraph_id].id, chunk_id=chunk.id, text=item.text))

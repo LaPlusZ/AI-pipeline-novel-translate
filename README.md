@@ -90,6 +90,13 @@ Approved names are included in later translation prompts. This fixes name spelli
 
 ## Workflow and storage
 
+Explicit standalone scene dividers such as `* * *`, `***`, `---` and `___` now split new
+chunks before token limits are applied. Dividers retain their original paragraph IDs and text
+without a model request. Pending chunks imported by older versions are translated scene by
+scene and still commit atomically as the original chunk. Nearby references and earlier translated
+paragraph pairs stop at the scene boundary. Approved style, terminology and chapter summaries
+remain available. Completed chunks are skipped. This requires no schema migration.
+
 During translation, validation retries now retain valid paragraphs in memory and request only failed
 paragraphs, with their validation errors and previous draft. The model receives the approved style,
 names and context again. Invalid JSON or ambiguous IDs/order require the entire currently requested

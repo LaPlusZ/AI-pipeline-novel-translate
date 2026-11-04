@@ -5,10 +5,20 @@ from sqlalchemy.orm import Session
 from novel_translator.db.models import Chapter, Paragraph, TranslationRow, ChapterSummary, Character, Glossary
 from novel_translator.memory.style import get_style
 from novel_translator.memory.voice import read_voice
+from novel_translator.ingestion.chunker import is_scene_break
 
 
 def build_context(session: Session, book_id: int, chapter_number: int, targets: list[tuple[str, str]],
                   before: list[tuple[str, str]], after: list[tuple[str, str]], budget: int) -> dict:
+    # Reference speakers must not bleed across an explicit scene boundary.
+    before = list(before)
+    after = list(after)
+    last_break = max((index for index, (_, text) in enumerate(before) if is_scene_break(text)), default=-1)
+    before = before[last_break + 1:]
+    for index, (_, text) in enumerate(after):
+        if is_scene_break(text):
+            after = after[:index]
+            break
     source = " ".join(text for _, text in targets).casefold()
     glossary = [(g.term, g.thai) for g in session.scalars(select(Glossary).where(Glossary.book_id == book_id, Glossary.approved.is_(True), Glossary.source_chapter <= chapter_number).order_by(Glossary.term)) if g.term.casefold() in source]
     source_text = " ".join(text for _, text in [*before, *targets, *after])
@@ -26,10 +36,15 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
     context = dict(glossary=glossary, mandatory_glossary=mandatory_glossary, characters=characters, previous_summary=summaries[0].summary if summaries and summaries[0].chapter_number == chapter_number - 1 else "", rolling_summary=" ".join(s.summary for s in reversed(summaries)), reference_before=before, reference_after=after, targets=targets)
     first = session.scalar(select(Paragraph).where(Paragraph.stable_id == targets[0][0])) if targets else None
     if first:
+        earlier = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == first.chapter_id,
+            Paragraph.number < first.number).order_by(Paragraph.number)))
+        boundary = max((p.number for p in earlier if is_scene_break(p.text)), default=0)
         previous = session.execute(select(Paragraph.text, TranslationRow.text).join(Chapter)
             .join(TranslationRow, TranslationRow.paragraph_id == Paragraph.id).where(Chapter.book_id == book_id,
                 or_(Chapter.number < chapter_number, and_(Chapter.number == chapter_number,
-                    Paragraph.number < first.number))).order_by(Chapter.number.desc(), Paragraph.number.desc()).limit(2)).all()
+                    Paragraph.number < first.number)),
+                and_(Chapter.number == chapter_number, Paragraph.number > boundary) if boundary else True
+            ).order_by(Chapter.number.desc(), Paragraph.number.desc()).limit(2)).all()
         context["previous_translations"] = [{"source": source[-1500:], "thai": thai[-1500:]} for source, thai in reversed(previous)]
     style = get_style(session, book_id)
     if style["guide"] or style["examples"]:
