@@ -22,14 +22,14 @@ Use the module entry point on Windows if Application Control blocks `novel-trans
 - Show editorial suggestions for review. Accepting and saving an edit records a revision. Re-export applies approved character-name spellings and aliases without a provider call.
 - Document the upgrade and rollback path for schema changes. Opening a database runs SQLAlchemy `create_all`, which creates missing tables. Changes to existing columns or stored formats need an explicit migration or compatible reader.
 
-## Proposed quality improvements
+## Quality features
 
-These numbers refer to the latest pipeline discussion. Items 9–11 are implemented. Item 12 is a candidate for future work.
+These numbers refer to the latest pipeline discussion. Items 9–12 are implemented.
 
 9. Split chunks at explicit scene breaks before applying token limits. Legacy pending chunks split at translation time and retain their original atomic commit. Reference paragraphs and translated pairs stop at scene boundaries.
 10. Match glossary terms by meaning in both prompts and validation, including names that are also ordinary words (such as *Rain*). Approved meaning rules are resolved once per matching batch with validated IDs and evidence. Use the same per-paragraph spellings for prompts and repairs. Record the extra provider usage.
 11. Reuse a human-approved Thai rendering for recurring bracketed system messages. Exact matches are book-scoped and retain target IDs. Approving a message affects future translation jobs. Check current basic terms before reuse and keep chunk commits atomic.
-12. Review Thai prose across a scene for rhythm and dialogue continuity, then check flagged passages against the English.
+12. Review Thai prose across a complete scene for rhythm and dialogue continuity, then check flagged passages against the English. Validate quoted evidence and proposed IDs, reject stale snapshots, and keep suggestions in the editor until the user saves an accepted edit.
 
 ## Delivery
 

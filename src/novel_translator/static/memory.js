@@ -120,7 +120,9 @@ memoryForm.addEventListener("submit", async (event) => {
   try {
     await sendMemory("api/memory");
     await loadMemory();
-    memory("memoryStatus").textContent = "บันทึกแล้ว · export อีกครั้งเพื่ออัปเดตไฟล์อ่าน";
+    memory("memoryStatus").textContent = memoryData().kind === "glossary"
+      ? "บันทึกแล้ว · ใช้ศัพท์และเงื่อนไขกับงานแปลและตรวจครั้งถัดไป"
+      : "บันทึกแล้ว · export อีกครั้งเพื่ออัปเดตไฟล์อ่าน";
     memory("memoryExamples").replaceChildren();
   } catch (error) { memory("memoryStatus").textContent = error.message; }
 });

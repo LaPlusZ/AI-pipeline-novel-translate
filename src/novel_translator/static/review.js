@@ -145,6 +145,7 @@ async function loadChapter(number) {
     paragraphs.replaceChildren(fragment);
     currentChapter = number;
     if (window.setQualityChapter) window.setQualityChapter(number, data.paragraphs);
+    if (window.setSceneChapter) window.setSceneChapter(number, data.paragraphs, data.scenes);
     status.textContent = `ตอนที่ ${number} · ${data.paragraphs.length} ย่อหน้า`;
   } catch (error) {
     if (request === requestNumber) status.textContent = error.message;

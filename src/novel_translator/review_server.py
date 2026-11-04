@@ -20,6 +20,7 @@ from novel_translator.memory.voice import read_voice, write_voice
 from novel_translator.memory.messages import list_messages, save_message
 from novel_translator.pipeline.revision import suggest_revision
 from novel_translator.pipeline.quality import check_quality
+from novel_translator.pipeline.scene_review import check_scene, scene_groups
 
 
 STATIC = Path(__file__).with_name("static")
@@ -28,6 +29,7 @@ SAVE_PATH = re.compile(r"/api/review/(\d+)/(\d+)")
 RESTORE_PATH = re.compile(r"/api/review/(\d+)/(\d+)/restore")
 SUGGEST_PATH = re.compile(r"/api/review/(\d+)/(\d+)/suggest")
 CHECK_PATH = re.compile(r"/api/review/(\d+)/check")
+SCENE_PATH = re.compile(r"/api/review/(\d+)/scene-check")
 
 
 def backup_database(factory: sessionmaker[Session], output: Path = Path("data/backups")) -> Path:
@@ -65,6 +67,7 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
             static["/revision.js"] = ("revision.js", "text/javascript")
             static["/quality.js"] = ("quality.js", "text/javascript")
             static["/messages.js"] = ("messages.js", "text/javascript")
+            static["/scene.js"] = ("scene.js", "text/javascript")
             if path in static:
                 name, kind = static[path]
                 return self.respond(200, (STATIC / name).read_bytes(), kind)
@@ -104,7 +107,9 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                     rows = session.execute(select(Paragraph, TranslationRow)
                                            .outerjoin(TranslationRow, TranslationRow.paragraph_id == Paragraph.id)
                                            .where(Paragraph.chapter_id == chapter.id).order_by(Paragraph.number)).all()
-                    return self.respond(200, {"number": number, "paragraphs": [
+                    return self.respond(200, {"number": number, "scenes": [
+                        {"id": group[0].id, "paragraph_ids": [p.id for p in group]}
+                        for group in scene_groups([p for p, _ in rows])], "paragraphs": [
                         {"id": paragraph.id, "source": paragraph.text,
                          "translation": translation.text if translation else None}
                         for paragraph, translation in rows]})
@@ -126,7 +131,8 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
             restore = RESTORE_PATH.fullmatch(path)
             suggestion = SUGGEST_PATH.fullmatch(path)
             quality = CHECK_PATH.fullmatch(path)
-            match = quality or suggestion or restore or SAVE_PATH.fullmatch(path)
+            scene = SCENE_PATH.fullmatch(path)
+            match = scene or quality or suggestion or restore or SAVE_PATH.fullmatch(path)
             if match is None and path not in ("/api/style", "/api/messages", "/api/memory", "/api/memory/preview"):
                 return self.respond(404, {"error": "Not found"})
             origin = self.headers.get("Origin")
@@ -145,13 +151,15 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                 data = json.loads(self.rfile.read(size))
             except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
                 return self.respond(400, {"error": "Invalid request"})
-            if suggestion or quality:
+            if suggestion or quality or scene:
                 if client_factory is None:
                     return self.respond(503, {"error": "Revision provider is not configured"})
                 if not suggestion_lock.acquire(blocking=False):
                     return self.respond(429, {"error": "รอคำแนะนำปัจจุบันให้เสร็จก่อน"})
                 try:
-                    if quality:
+                    if scene:
+                        result = check_scene(factory, book_id, int(scene.group(1)), data, client_factory, context_budget)
+                    elif quality:
                         result = check_quality(factory, book_id, int(quality.group(1)), data, client_factory, context_budget)
                     else:
                         result = suggest_revision(factory, book_id, *map(int, suggestion.groups()), data,

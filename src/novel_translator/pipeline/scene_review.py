@@ -1,0 +1,129 @@
+"""Read a whole Thai scene, then verify and propose edits only for flagged spans."""
+from sqlalchemy import select
+
+from novel_translator.db.models import Chapter, Character, Paragraph, TranslationRow
+from novel_translator.ingestion.chunker import is_scene_break, split_scenes
+from novel_translator.memory.context import build_context
+from novel_translator.memory.glossary import resolve_glossary
+from novel_translator.memory.names import normalize_names
+from novel_translator.pipeline.revision import RevisionProviderError, record_review_usage
+from novel_translator.pipeline.validator import validate
+from novel_translator.schemas import Translation, TranslationResponse
+
+
+def scene_groups(paragraphs):
+    by_id = {p.stable_id: p for p in paragraphs}
+    return [[by_id[pid] for pid, _ in group] for group in
+            split_scenes([(p.stable_id, p.text) for p in paragraphs])
+            if not is_scene_break(group[0][1])]
+
+
+def check_scene(factory, book_id, number, data, client_factory, budget=1600):
+    if not isinstance(data, dict) or type(data.get("scene")) is not int:
+        raise ValueError("Choose a scene")
+    items = data.get("paragraphs")
+    if (not isinstance(items, list) or not 1 <= len(items) <= 100 or
+            any(not isinstance(item, dict) or type(item.get("id")) is not int or
+                not isinstance(item.get("expected"), str) for item in items)):
+        raise ValueError("A scene needs 1–100 saved translated paragraphs")
+    expected = {item["id"]: item["expected"] for item in items}
+    if len(expected) != len(items):
+        raise ValueError("Duplicate paragraph IDs")
+    with factory() as session:
+        rows = session.execute(select(Paragraph, TranslationRow).join(Chapter)
+            .outerjoin(TranslationRow, TranslationRow.paragraph_id == Paragraph.id).where(
+                Chapter.book_id == book_id, Chapter.number == number).order_by(Paragraph.number)).all()
+        group = next((group for group in scene_groups([p for p, _ in rows]) if group[0].id == data["scene"]), None)
+        if group is None:
+            raise LookupError("Scene not found")
+        if {p.id for p in group} != set(expected):
+            raise ValueError("Submit the entire scene in one request")
+        translations = {p.stable_id: row.text for p, row in rows if row is not None and p.id in expected}
+        if len(translations) != len(group):
+            raise ValueError("Translate every paragraph in this scene before review")
+        if any(translations[p.stable_id] != expected[p.id] for p in group):
+            raise RuntimeError("Translation changed elsewhere; reload this chapter")
+        if sum(len(p.text) + len(translations[p.stable_id]) for p in group) > 40000:
+            raise ValueError("The complete scene exceeds the 40,000 character review limit")
+        context = build_context(session, book_id, number, [(p.stable_id, p.text) for p in group], [], [], budget)
+        style = context.get("style", {})
+        thai_context = {"drafts": [{"paragraph_id": p.stable_id, "text": translations[p.stable_id]} for p in group],
+            "style": {"guide": style.get("guide", ""),
+                      "examples": [example["thai"] for example in style.get("examples", [])]},
+            "characters": [{key: character[key] for key in ("thai_name", "speech_notes", "voice_rules")}
+                           for character in context["characters"]]}
+        characters = list(session.scalars(select(Character).where(Character.book_id == book_id,
+            Character.approved.is_(True), Character.source_chapter <= number)))
+    try:
+        client = client_factory()
+    except Exception as exc:
+        raise RevisionProviderError("Provider configuration failed") from exc
+    usage = [0, 0]
+
+    def record(inputs, outputs):
+        record_review_usage(factory, book_id, client)
+        usage[0] += inputs
+        usage[1] += outputs
+
+    def request(method, payload):
+        try:
+            return getattr(client, method)(payload)
+        except Exception as exc:
+            raise RevisionProviderError("Scene review provider failed") from exc
+        finally:
+            record(*client.usage)
+
+    report = request("review_scene", thai_context)
+    by_id = {p.stable_id: p for p in group}
+    for finding in report.findings:
+        for evidence in [finding, *finding.related]:
+            if (evidence.paragraph_id not in by_id or not evidence.translation_quote.strip()
+                    or evidence.translation_quote not in translations[evidence.paragraph_id]):
+                raise ValueError("Scene finding lacks matching Thai paragraph evidence")
+    flagged = {finding.paragraph_id for finding in report.findings}
+    suggestions = []
+    dismissed = []
+    if flagged:
+        targets = [(p.stable_id, p.text) for p in group if p.stable_id in flagged]
+        with factory() as session:
+            context = build_context(session, book_id, number, targets, [], [], budget)
+        context.pop("approved_messages", None)
+        context["drafts"] = {pid: translations[pid] for pid, _ in targets}
+        context["scene_findings"] = [finding.model_dump() for finding in report.findings]
+        neighbor_ids = {evidence.paragraph_id for finding in report.findings for evidence in finding.related}
+        for index, paragraph in enumerate(group):
+            if paragraph.stable_id in flagged:
+                neighbor_ids.update(p.stable_id for p in group[max(0, index - 2):index + 3])
+        context["scene_reference"] = [{"paragraph_id": p.stable_id, "source": p.text,
+            "thai": translations[p.stable_id]} for p in group if p.stable_id in neighbor_ids - flagged]
+        context = resolve_glossary(client, context, record)
+        result = request("verify_scene", context)
+        seen = set()
+        for decision in result.decisions:
+            pid = decision.paragraph_id
+            if pid not in flagged or pid in seen:
+                raise ValueError("Invalid or duplicate scene edit ID")
+            seen.add(pid)
+            if not decision.accepted:
+                dismissed.append({"id": by_id[pid].id, "reason": decision.reason})
+                continue
+            text = normalize_names(decision.text.strip(), characters)
+            if not text or len(text) > 50000 or "\x00" in text:
+                raise ValueError("Invalid scene suggestion")
+            validate(TranslationResponse(paragraphs=[Translation(paragraph_id=pid, text=text)]),
+                [(pid, by_id[pid].text)], context["mandatory_glossary"], context.get("paragraph_glossary"))
+            if text == translations[pid]:
+                dismissed.append({"id": by_id[pid].id, "reason": decision.reason})
+                continue
+            suggestions.append({"id": by_id[pid].id, "expected": translations[pid], "text": text,
+                "reason": decision.reason, "findings": [finding.model_dump() for finding in report.findings
+                                                        if finding.paragraph_id == pid]})
+        if seen != flagged:
+            raise ValueError("Missing scene edit decisions")
+    with factory() as session:
+        current = dict(session.execute(select(Paragraph.id, TranslationRow.text).join(TranslationRow,
+            TranslationRow.paragraph_id == Paragraph.id).where(Paragraph.id.in_(expected))).all())
+        if current != expected:
+            raise RuntimeError("Scene changed during review; reload before trying again")
+    return {"suggestions": suggestions, "dismissed": dismissed, "checked": len(group),
+            "model": client.model, "input_tokens": usage[0], "output_tokens": usage[1]}

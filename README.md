@@ -175,6 +175,25 @@ For rollback, retain the added table and use the older code, which ignores these
 
 ### Quality review queue
 
+For a whole-scene read-through, open **อ่านเกลาสำนวนทั้งฉาก**, choose a scene, then click
+**อ่านฉากและเสนอคำแก้**. Scenes follow explicit dividers, or the whole chapter when none exist.
+Save all edits and finish translating every paragraph in the scene first. Each request supports a
+complete scene of up to 100 paragraphs and 40,000 combined English/Thai characters. Larger scenes
+are rejected explicitly so the review never silently drops part of a scene.
+
+The first provider call reads the entire Thai scene for rhythm, repetition, dialogue, register and
+cohesion. Its paragraph IDs and exact Thai quotes, including cross-paragraph evidence, are checked.
+Only flagged paragraphs then go through bilingual review with nearby context from the same scene.
+That pass can dismiss a concern or return a complete paragraph suggestion checked against the
+usual IDs and glossary requirements. Meaning-scoped terms can add a disambiguation call.
+All reported usage is recorded, including rejected model responses. A scene with no findings uses
+only the first call. These model judgments remain suggestions for human review.
+
+Click **รับข้อเสนอในช่องแก้ไข** or **ปฏิเสธข้อเสนอ** for each result. Accepted suggestions enter
+the paragraph editor. Review and save them there to create revision history. If any paragraph in
+the scene changes, save and rerun the scene check before accepting more suggestions. Concurrent
+database edits invalidate the response. No schema change is needed for scene review.
+
 Open **จุดที่ควรตรวจในตอนนี้** in the local editor and click **ตรวจความหมายและสำนวนของตอนนี้**.
 Save pending paragraph edits first. This checks saved translations through the configured provider in
 batches of up to five paragraphs (additional billed calls), using source context, character voices,

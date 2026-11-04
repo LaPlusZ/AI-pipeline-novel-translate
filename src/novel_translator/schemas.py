@@ -63,3 +63,35 @@ class TermResolution(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decisions: list[TermDecision] = Field(max_length=500)
 
+
+class SceneEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paragraph_id: str
+    translation_quote: str = Field(min_length=1, max_length=2000)
+
+
+class SceneFinding(SceneEvidence):
+    category: Literal["rhythm", "repetition", "dialogue", "register", "cohesion"]
+    confidence: Literal["possible", "likely"]
+    related: list[SceneEvidence] = Field(default_factory=list, max_length=5)
+    reason: str = Field(min_length=1, max_length=2000)
+    suggestion: str = Field(min_length=1, max_length=2000)
+
+
+class SceneReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    findings: list[SceneFinding] = Field(max_length=20)
+
+
+class SceneDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paragraph_id: str
+    accepted: bool = Field(strict=True)
+    text: str = Field(max_length=50000)
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+class SceneResolution(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decisions: list[SceneDecision] = Field(max_length=20)
+

@@ -11,6 +11,7 @@
   <script src="memory.js" defer></script>
   <script src="style.js" defer></script>
   <script src="messages.js" defer></script>
+  <script src="scene.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -83,6 +84,14 @@
       <p>ตรวจคำแปลที่บันทึกแล้ว ครั้งละไม่เกิน 5 ย่อหน้า มีค่า API ตามโมเดลที่ตั้งค่าไว้ ผลตรวจเก็บเฉพาะหน้านี้</p>
       <div class="actions"><button id="qualityRun" type="button" disabled>ตรวจความหมายและสำนวนของตอนนี้</button><button id="qualityStop" type="button" disabled>หยุดหลังคำขอปัจจุบัน</button></div>
       <p id="qualityStatus" role="status"></p><div id="qualityFindings"></div>
+    </details>
+    <details class="memory-panel" open>
+      <summary>อ่านเกลาสำนวนทั้งฉาก</summary>
+      <p>อ่านภาษาไทยทั้งฉากเพื่อหาจังหวะสะดุด คำซ้ำ และบทสนทนา จากนั้นเทียบต้นฉบับเฉพาะจุดที่พบก่อนเสนอคำแก้</p>
+      <p>มีค่า API สำหรับการอ่านฉากและตรวจข้อเสนอ เลือกรับหรือปฏิเสธแต่ละข้อ แล้วกดบันทึกในย่อหน้าที่แก้ เมื่อข้อความในฉากเปลี่ยนให้ตรวจฉากใหม่</p>
+      <label>ฉากในตอนนี้ <select id="sceneSelect" aria-label="เลือกฉากสำหรับเกลาสำนวน"></select></label>
+      <button id="sceneRun" type="button" disabled>อ่านฉากและเสนอคำแก้</button>
+      <p id="sceneStatus" role="status" aria-live="polite"></p><div id="sceneFindings"></div>
     </details>
     <div class="columns" aria-hidden="true"><strong>ต้นฉบับ</strong><strong>คำแปลภาษาไทย</strong></div>
     <div id="paragraphs"></div>
