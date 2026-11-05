@@ -110,7 +110,7 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                 chunks = list(session.scalars(select(Chunk).where(Chunk.chapter_id == chapter.id).order_by(Chunk.number)))
             if not local and settings.entity_discovery and hasattr(cloud, "discover") and any(c.status != "completed" for c in chunks):
                 try:
-                    added, _ = discover_chapter(factory, chapter, paras, cloud)
+                    added, _ = discover_chapter(factory, chapter, paras, cloud, settings.max_attempts)
                     log.info("Chapter %s memory discovery: %s new entries awaiting approval", chapter.number, added)
                 except Exception:
                     log.warning("Chapter %s memory discovery unavailable; translation continues. Retry with discover.", chapter.number,

@@ -82,6 +82,14 @@ candidate list and log a warning while translation continues. Set `entity_discov
 `config/settings.yaml` to disable automatic cloud discovery. The optional Ollama extraction path
 retains its existing behavior when running without `--cloud-only`.
 
+Discovery validation now feeds the exact failing entry, target ID and reason back to the model.
+Valid proposals are retained in memory while invalid proposals are corrected or withdrawn as
+unsupported. Malformed JSON also triggers feedback. `max_attempts` limits discovery to three total
+requests per batch by default. Reported usage is recorded for every attempt. Exhaustion saves no
+partial chapter scan and reports the chapter and failing entries. Running `discover` again skips
+successful chapter checkpoints and retries the failed chapter. Transport failures remain provider
+errors and are not retried by this validation loop.
+
 To discover names in already translated chapters, or retry a failed scan, run this explicitly:
 
 ```powershell

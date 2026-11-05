@@ -118,3 +118,67 @@ def test_discovery_cloud_prompt_schema_without_live_provider():
 
     client.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     assert not client.discover({"targets": [("a", "Sunny smiled.")]}).characters
+
+
+def test_discovery_repairs_bad_entries_and_retains_valid_siblings(tmp_path):
+    settings, factory, book = book_setup(tmp_path)
+
+    class RepairCloud(DiscoverCloud):
+        def discover(self, context):
+            report = super().discover(context)
+            if len(self.scans) == 1:
+                report.glossary[0].thai = "Memory"
+            else:
+                assert context["repair"]["errors"][0]["original"] == "Memory"
+                assert "Thai spelling" in context["repair"]["errors"][0]["reason"]
+                assert {"original": "Sunny", "thai": "ซันนี่"} in context["known"]
+                report.characters = []
+            return report
+
+    cloud = RepairCloud()
+    assert discover_book(factory, book, 1, 1, cloud) == (2, 0)
+    assert len(cloud.scans) == 2
+    with factory() as session:
+        assert session.scalar(select(Character)).thai_name == "ซันนี่"
+        assert session.scalar(select(Glossary)).thai == "เมมโมรี"
+        assert len(list(session.scalars(select(LLMUsage)))) == 2
+    assert discover_book(factory, book, 1, 1, cloud) == (0, 1)
+
+
+def test_discovery_recovers_from_invalid_json_and_can_omit_unsupported_proposals(tmp_path):
+    settings, factory, book = book_setup(tmp_path)
+
+    class RepairCloud(DiscoverCloud):
+        def discover(self, context):
+            report = super().discover(context)
+            if len(self.scans) == 1:
+                raise ValueError("Invalid JSON")
+            if len(self.scans) == 2:
+                report.characters[0].paragraph_id = "foreign"
+                return report
+            assert context["repair"]["errors"][0]["paragraph_id"] == "foreign"
+            return DiscoveryResponse(characters=[], glossary=[])
+
+    cloud = RepairCloud()
+    assert discover_book(factory, book, 1, 1, cloud) == (1, 0)
+    with factory() as session:
+        assert session.scalar(select(Character)) is None
+        assert session.scalar(select(Glossary)).term == "Memory"
+        assert len(list(session.scalars(select(LLMUsage)))) == 3
+
+
+def test_discovery_retry_exhaustion_has_actionable_cli_error_and_no_partial_save(tmp_path, monkeypatch):
+    settings, factory, book = book_setup(tmp_path)
+    cloud = DiscoverCloud()
+    cloud.broken = {"source_quote": "Invented quote"}
+    monkeypatch.setattr(cli, "services", lambda _: (replace(settings, max_attempts=2), cloud, None))
+    result = CliRunner().invoke(cli.app, ["discover", "--book-id", str(book), "--start", "1", "--end", "1"])
+    assert result.exit_code == 2
+    assert "Chapter 1 discovery failed after 2 attempts" in result.output
+    assert "source_quote" in result.output and "Sunny" in result.output
+    assert "Traceback" not in result.output
+    with factory() as session:
+        assert session.scalar(select(EntityScan)) is None
+        assert session.scalar(select(Character)) is None
+        assert session.scalar(select(Glossary)) is None
+        assert len(list(session.scalars(select(LLMUsage)))) == 2

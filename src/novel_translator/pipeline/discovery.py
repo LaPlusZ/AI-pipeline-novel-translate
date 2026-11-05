@@ -11,7 +11,25 @@ from novel_translator.ingestion.chunker import chunk_paragraphs, is_scene_break
 from novel_translator.memory.glossary import contains_term
 
 
-def discover_chapter(factory, chapter, paragraphs, client):
+def _entry_error(entry, sources):
+    if entry.paragraph_id not in sources:
+        return "paragraph_id is not one of the supplied target IDs"
+    if not entry.source_quote.strip() or entry.source_quote not in sources[entry.paragraph_id]:
+        return "source_quote must be copied exactly from that target paragraph"
+    if not entry.original.strip() or entry.original not in entry.source_quote or not contains_term(entry.source_quote, entry.original):
+        return "original must occur verbatim as a complete name or term in source_quote"
+    if "\x00" in entry.original + entry.thai:
+        return "original and thai must not contain NUL characters"
+    if not re.search(r"[\u0e00-\u0e7f]", entry.thai):
+        return "thai must contain a proposed Thai spelling, not just English"
+    if re.search(r"[\u4e00-\u9fff]", entry.thai):
+        return "thai must not contain Chinese characters"
+    return ""
+
+
+def discover_chapter(factory, chapter, paragraphs, client, max_attempts=3):
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
     items = [(p.stable_id, p.text) for p in paragraphs]
     fingerprint = hashlib.sha256(json.dumps(items, ensure_ascii=False).encode("utf-8")).hexdigest()
     with factory() as session:
@@ -29,24 +47,42 @@ def discover_chapter(factory, chapter, paragraphs, client):
         source = "\n\n".join(text for _, text in group)
         context = {"targets": group, "known": [entry for entry in known
             if contains_term(source, entry["original"])][:100]}
-        try:
-            report = client.discover(context)
-        finally:
-            inputs, outputs = getattr(client, "usage", (0, 0))
-            with factory.begin() as session:
-                session.add(LLMUsage(book_id=chapter.book_id, chunk_id=None, provider="cloud", model=client.model,
-                    input_tokens=inputs, output_tokens=outputs))
         by_id = dict(group)
-        for kind, entries in (("character", report.characters), ("glossary", report.glossary)):
-            for entry in entries:
-                if (entry.paragraph_id not in by_id or entry.source_quote not in by_id[entry.paragraph_id]
-                        or entry.original not in entry.source_quote or not entry.original.strip()
-                        or not contains_term(entry.source_quote, entry.original)
-                        or "\x00" in entry.original + entry.thai
-                        or not re.search(r"[\u0e00-\u0e7f]", entry.thai)
-                        or re.search(r"[\u4e00-\u9fff]", entry.thai)):
-                    raise ValueError("Discovered entry lacks a valid target ID, source evidence or Thai spelling")
-                candidates.append((kind, entry.original.strip(), entry.thai.strip()))
+        accepted = {}
+        errors = []
+        for attempt in range(max_attempts):
+            request = {**context, "known": context["known"] + [
+                {"original": original, "thai": thai} for _, original, thai in accepted.values()]}
+            if errors:
+                request["repair"] = {"errors": errors}
+            try:
+                try:
+                    report = client.discover(request)
+                finally:
+                    inputs, outputs = getattr(client, "usage", (0, 0))
+                    with factory.begin() as session:
+                        session.add(LLMUsage(book_id=chapter.book_id, chunk_id=None, provider="cloud", model=client.model,
+                            input_tokens=inputs, output_tokens=outputs))
+            except ValueError as exc:
+                errors = [{"reason": "Return valid discovery JSON with both characters and glossary arrays. " + str(exc)[:1000]}]
+            else:
+                errors = []
+                for kind, entries in (("character", report.characters), ("glossary", report.glossary)):
+                    for entry in entries:
+                        reason = _entry_error(entry, by_id)
+                        if reason:
+                            errors.append({"kind": kind, "original": entry.original,
+                                "paragraph_id": entry.paragraph_id, "reason": reason})
+                        else:
+                            key = kind, entry.original.strip().casefold()
+                            accepted.setdefault(key, (kind, entry.original.strip(), entry.thai.strip()))
+                if not errors:
+                    candidates.extend(accepted.values())
+                    break
+        else:
+            details = "; ".join(f"{error.get('original', 'response')} ({error.get('paragraph_id', 'JSON')}): {error['reason']}"
+                                for error in errors[:5])
+            raise ValueError(f"Chapter {chapter.number} discovery failed after {max_attempts} attempts. {details}")
     added = 0
     try:
         with factory.begin() as session:
@@ -81,7 +117,7 @@ def discover_chapter(factory, chapter, paragraphs, client):
     return added, False
 
 
-def discover_book(factory, book_id, start, end, client):
+def discover_book(factory, book_id, start, end, client, max_attempts=3):
     if start < 1 or end < start:
         raise ValueError("Invalid chapter range")
     with factory() as session:
@@ -95,7 +131,7 @@ def discover_book(factory, book_id, start, end, client):
     for chapter in chapters:
         with factory() as session:
             paragraphs = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == chapter.id).order_by(Paragraph.number)))
-        count, cached = discover_chapter(factory, chapter, paragraphs, client)
+        count, cached = discover_chapter(factory, chapter, paragraphs, client, max_attempts)
         added += count
         skipped += cached
     return added, skipped

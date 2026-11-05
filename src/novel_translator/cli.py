@@ -71,7 +71,10 @@ def resume(book_id: int = typer.Option(...), cloud_only: bool = False):
 def discover(book_id: int = typer.Option(...), start: int = 1, end: int = 10):
     """Find source-supported names and terms for approval, including already translated chapters."""
     settings, cloud, _ = services(True)
-    added, skipped = discover_book(session_factory(settings.database_url), book_id, start, end, cloud)
+    try:
+        added, skipped = discover_book(session_factory(settings.database_url), book_id, start, end, cloud, settings.max_attempts)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     typer.echo(f"New entries awaiting approval: {added}; chapters already scanned: {skipped}")
 
 
