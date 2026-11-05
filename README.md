@@ -67,6 +67,36 @@ Use the book ID printed by import. To add an episode later, create `chapter_0004
 
 ## Character name consistency
 
+Cloud-only translation now discovers names and fictional terminology from source paragraphs using
+the configured provider before translating an unfinished chapter. Candidates require valid paragraph
+IDs, exact source evidence and a Thai spelling. New entries appear as **รออนุมัติ** in the local
+editor's **ชื่อตัวละครและศัพท์เฉพาะ** panel. Select an entry, review its Thai spelling, check
+**อนุมัติ**, then save to include it in future prompts. Existing spellings, approvals, aliases and
+voice notes are preserved. Distinct names such as Sunny and Sunless are separate entries. Discovery
+does not add alias replacements or infer relationships. Hover over a list entry to see its source chapter.
+
+This adds billed requests per source batch (scene-aware batches of approximately 2,500–3,000 estimated
+tokens), using the same provider and model. Successful chapter scans are checkpointed, including
+scans with no candidates. Resume skips them. Failed scans record reported usage, save no partial
+candidate list and log a warning while translation continues. Set `entity_discovery: false` in
+`config/settings.yaml` to disable automatic cloud discovery. The optional Ollama extraction path
+retains its existing behavior when running without `--cloud-only`.
+
+To discover names in already translated chapters, or retry a failed scan, run this explicitly:
+
+```powershell
+rtk proxy .\.venv\Scripts\python.exe -m novel_translator.cli discover --book-id 3 --start 1 --end 350
+```
+
+This scans imported English text and does not retranslate chapters. Wiki lookup remains a separate
+research step. Review uncertain names and common-word terms before approval. Manual approval during
+an active translation job can affect its later chunks, so finish reviewing before starting the next range.
+
+Migration plan. Back up the SQLite file before the first command with this version. Opening the
+database creates the additive `entity_scans` checkpoint table through `create_all`. No existing
+columns or translations change. For rollback, use the previous code and retain the table, which the
+older version ignores.
+
 For an ambiguous glossary term, select **ศัพท์เฉพาะ** in the local editor and fill in
 **ใช้คำไทยนี้เมื่อ** and optionally **ยกเว้นเมื่อ**. For example, approve `Rain → เรน`
 when it is a person's name, excluding weather even at the start of a sentence.

@@ -20,6 +20,7 @@ Use the module entry point on Windows if Application Control blocks `novel-trans
 - Treat source prose, reference passages and model output as untrusted data. Translate only the target IDs. Keep approved terminology and character voices scoped to the book and chapter. Trim optional context before targets or approved style examples.
 - Keep validation and repair together in `pipeline/validator.py` and `pipeline/repair.py` under `src/novel_translator/`. Retry only failed paragraphs when IDs and order are reliable. If the mapping is ambiguous, retry the whole pending batch. Validate the merged IDs, order, text and required terms before saving the chunk in one transaction. Record reported usage for each attempt, including failures.
 - Show editorial suggestions for review. Accepting and saving an edit records a revision. Re-export applies approved character-name spellings and aliases without a provider call.
+- Cloud-only jobs discover source-grounded names and terms before unfinished chapters when `entity_discovery` is enabled. Save new entries unapproved, preserve existing entries, validate source IDs and evidence, record usage and checkpoint successful chapter scans. Use `discover` for already translated chapters. A failed discovery must not undo translations.
 - Document the upgrade and rollback path for schema changes. Opening a database runs SQLAlchemy `create_all`, which creates missing tables. Changes to existing columns or stored formats need an explicit migration or compatible reader.
 
 ## Quality features

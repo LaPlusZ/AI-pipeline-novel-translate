@@ -16,6 +16,7 @@ from novel_translator.ingestion.shadowslave import scrape_chapters
 from novel_translator.llm.clients import CloudClient, LocalClient
 from novel_translator.memory.names import approve_name
 from novel_translator.pipeline.orchestrator import import_book, resume_book, status_book, translate_book
+from novel_translator.pipeline.discovery import discover_book
 from novel_translator.reader_server import build_reader_site, serve_reader
 from novel_translator.review_server import serve_review
 
@@ -64,6 +65,14 @@ def resume(book_id: int = typer.Option(...), cloud_only: bool = False):
     settings, cloud, local = services(cloud_only)
     completed, failed = resume_book(session_factory(settings.database_url), book_id, settings, cloud, local)
     typer.echo(f"Chunks completed: {completed}; failed: {failed}")
+
+
+@app.command()
+def discover(book_id: int = typer.Option(...), start: int = 1, end: int = 10):
+    """Find source-supported names and terms for approval, including already translated chapters."""
+    settings, cloud, _ = services(True)
+    added, skipped = discover_book(session_factory(settings.database_url), book_id, start, end, cloud)
+    typer.echo(f"New entries awaiting approval: {added}; chapters already scanned: {skipped}")
 
 
 @app.command()

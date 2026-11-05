@@ -94,11 +94,13 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                     rules = {g.id: session.get(GlossaryRule, g.id) for g in glossary}
                     return self.respond(200, {"characters": [
                         {"name": c.name, "thai": c.thai_name, "aliases": json.loads(c.aliases), "approved": c.approved,
-                         "voice": read_voice(c.speech_notes)[0], "voice_rules": read_voice(c.speech_notes)[1]}
+                         "voice": read_voice(c.speech_notes)[0], "voice_rules": read_voice(c.speech_notes)[1],
+                         "source_chapter": c.source_chapter}
                         for c in characters], "glossary": [
                         {"term": g.term, "thai": g.thai, "approved": g.approved,
                          "use_when": rules[g.id].use_when if rules[g.id] else "",
-                         "avoid_when": rules[g.id].avoid_when if rules[g.id] else ""} for g in glossary]})
+                         "avoid_when": rules[g.id].avoid_when if rules[g.id] else "",
+                         "source_chapter": g.source_chapter} for g in glossary]})
                 if match := CHAPTER_PATH.fullmatch(path):
                     number = int(match.group(1))
                     chapter = session.scalar(select(Chapter).where(Chapter.book_id == book_id, Chapter.number == number))

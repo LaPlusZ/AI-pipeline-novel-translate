@@ -14,6 +14,7 @@ from novel_translator.ingestion.parsers import parse_input
 from novel_translator.memory.context import build_context
 from novel_translator.pipeline.repair import translate_with_repairs
 from novel_translator.pipeline.validator import validate
+from novel_translator.pipeline.discovery import discover_chapter
 from novel_translator.schemas import EntityResponse, SummaryResponse, Translation, TranslationResponse
 
 log = logging.getLogger(__name__)
@@ -107,6 +108,13 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
             with factory() as session:
                 paras = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == chapter.id).order_by(Paragraph.number)))
                 chunks = list(session.scalars(select(Chunk).where(Chunk.chapter_id == chapter.id).order_by(Chunk.number)))
+            if not local and settings.entity_discovery and hasattr(cloud, "discover") and any(c.status != "completed" for c in chunks):
+                try:
+                    added, _ = discover_chapter(factory, chapter, paras, cloud)
+                    log.info("Chapter %s memory discovery: %s new entries awaiting approval", chapter.number, added)
+                except Exception:
+                    log.warning("Chapter %s memory discovery unavailable; translation continues. Retry with discover.", chapter.number,
+                                exc_info=True)
             if local and not all(c.status == "completed" for c in chunks):
                 for offset in range(0, len(paras), 20):
                     entities = local.extract("\n\n".join(p.text for p in paras[offset:offset+20]))

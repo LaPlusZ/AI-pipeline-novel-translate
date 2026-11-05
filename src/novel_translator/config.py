@@ -13,6 +13,7 @@ class Settings:
     max_tokens: int = 1200
     context_tokens: int = 1600
     continuity_summaries: bool = True
+    entity_discovery: bool = True
     max_attempts: int = 3
     prompt_version: str = "2"
     cloud_model: str = ""

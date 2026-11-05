@@ -34,6 +34,20 @@ class SummaryResponse(BaseModel):
     summary: str
 
 
+class DiscoveredEntity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paragraph_id: str
+    original: str = Field(min_length=1, max_length=255)
+    thai: str = Field(min_length=1, max_length=255)
+    source_quote: str = Field(min_length=1, max_length=2000)
+
+
+class DiscoveryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    characters: list[DiscoveredEntity] = Field(max_length=40)
+    glossary: list[DiscoveredEntity] = Field(max_length=40)
+
+
 class QualityFinding(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paragraph_id: str

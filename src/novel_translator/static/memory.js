@@ -75,6 +75,7 @@ async function loadMemory() {
       button.type = "button";
       button.className = "memory-item";
       button.textContent = `${kind === "character" ? item.name : item.term} → ${item.thai || "—"}${item.approved ? " ✓" : " (รออนุมัติ)"}`;
+      button.title = `พบครั้งแรกในตอนที่ ${item.source_chapter}`;
       button.addEventListener("click", () => selectMemory(kind, item));
       fragment.append(button);
     }

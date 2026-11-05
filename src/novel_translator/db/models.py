@@ -34,6 +34,13 @@ class Chapter(Base):
     chunks: Mapped[list["Chunk"]] = relationship(order_by="Chunk.number", cascade="all, delete-orphan")
 
 
+class EntityScan(Base):
+    __tablename__ = "entity_scans"
+    chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id"), primary_key=True)
+    source_hash: Mapped[str] = mapped_column(String(64))
+    version: Mapped[str] = mapped_column(String(16))
+
+
 class Paragraph(Base):
     __tablename__ = "paragraphs"
     __table_args__ = (UniqueConstraint("chapter_id", "number"), UniqueConstraint("stable_id"),)
