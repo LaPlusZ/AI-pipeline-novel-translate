@@ -39,3 +39,41 @@ test("progress is private to each Access email and rejects cross-origin writes",
   const other = await worker.fetch(new Request(`${url}?book=story`), env, bob);
   assert.deepEqual(await other.json(), { initialized: false, chapter: null, scroll: 0, read: [] });
 });
+
+test("worker enforces Access on assets and validates Content-Type safely", async () => {
+  let assetCalls = 0;
+  const db = {
+    prepare() {
+      return { bind() { return { async first() { return null; }, async all() { return { results: [] }; }, async run() {} }; } };
+    },
+    async batch(statements) { for (const statement of statements) await statement.run(); }
+  };
+  const env = {
+    PROGRESS: db,
+    ASSETS: { fetch: async () => { assetCalls += 1; return new Response("chapter prose"); } }
+  };
+  const alice = { access: { getIdentity: async () => ({ email: "alice@example.com" }) } };
+
+  const unauthAsset = await worker.fetch(new Request("https://reader.example/api/chapter/1.txt"), env, {});
+  assert.equal(unauthAsset.status, 403);
+  assert.equal(assetCalls, 0);
+
+  const authAsset = await worker.fetch(new Request("https://reader.example/api/chapter/1.txt"), env, alice);
+  assert.equal(authAsset.status, 200);
+  assert.equal(await authAsset.text(), "chapter prose");
+  assert.equal(assetCalls, 1);
+
+  const missingType = await worker.fetch(new Request("https://reader.example/api/sync", {
+    method: "POST",
+    headers: { Origin: "https://reader.example" },
+    body: JSON.stringify({ book: "story", type: "read", chapter: 1, read: true })
+  }), env, alice);
+  assert.equal(missingType.status, 403);
+
+  const upperType = await worker.fetch(new Request("https://reader.example/api/sync", {
+    method: "POST",
+    headers: { Origin: "https://reader.example", "Content-Type": " Application/JSON; charset=utf-8" },
+    body: JSON.stringify({ book: "story", type: "read", chapter: 1, read: true })
+  }), env, alice);
+  assert.equal(upperType.status, 200);
+});

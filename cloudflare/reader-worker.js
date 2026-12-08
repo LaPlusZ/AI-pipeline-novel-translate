@@ -4,9 +4,9 @@ const json = (body, status = 200) => Response.json(body, {
 
 export default {
   async fetch(request, env, ctx) {
+    if (!ctx?.access) return json({ error: "Access required" }, 403);
     const url = new URL(request.url);
     if (url.pathname !== "/api/sync") return env.ASSETS.fetch(request);
-    if (!ctx.access) return json({ error: "Access required" }, 403);
     if (!env.PROGRESS) return json({ error: "Reader sync unavailable" }, 503);
     const identity = await ctx.access.getIdentity();
     const email = identity?.email?.toLowerCase();
@@ -25,7 +25,8 @@ export default {
     }
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
     const origin = request.headers.get("Origin");
-    if (origin !== url.origin || request.headers.get("Content-Type", "").split(";", 1)[0] !== "application/json") {
+    const contentType = (request.headers.get("Content-Type") ?? "").split(";", 1)[0].trim().toLowerCase();
+    if (origin !== url.origin || contentType !== "application/json") {
       return json({ error: "Same-origin JSON required" }, 403);
     }
     if (Number(request.headers.get("Content-Length")) > 12000) return json({ error: "Request too large" }, 413);

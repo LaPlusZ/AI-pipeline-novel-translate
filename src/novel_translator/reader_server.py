@@ -88,10 +88,15 @@ def make_handler(folder: Path, sections_path: Path = SECTIONS):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(content)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(content)
 
         def do_GET(self):
+            if self.headers.get("Host") not in (f"127.0.0.1:{self.server.server_port}",
+                                                f"localhost:{self.server.server_port}"):
+                self.send_content(b"Local browser only", "text/plain; charset=utf-8", 403)
+                return
             path = urlsplit(self.path).path
             static = {"/": ("reader.html", "text/html"), "/reader.css": ("reader.css", "text/css"),
                       "/reader.js": ("reader.js", "text/javascript")}
