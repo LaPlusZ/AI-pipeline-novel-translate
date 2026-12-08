@@ -53,15 +53,55 @@
     finally { el("styleFields").disabled = false; }
   });
   window.addEventListener("beforeunload", (event) => { if (dirty) event.preventDefault(); });
-  fetch("api/style").then(async (response) => {
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
-    ready = true;
-    el("styleFields").disabled = false;
-    version = data.version;
-    el("styleGuide").value = data.guide;
-    data.examples.forEach((example) => add(example.source, example.thai));
-    dirty = false;
-    message("เลือกแนวสำนวนและตัวอย่าง แล้วกดอนุมัติและบันทึก");
-  }).catch((error) => message(error.message));
+  let loading = false;
+  function getRetryButton() {
+    let button = el("styleRetry");
+    if (!button && el("styleForm")) {
+      button = document.createElement("button");
+      button.id = "styleRetry";
+      button.type = "button";
+      button.textContent = "ลองโหลดสำนวนอีกครั้ง";
+      button.hidden = true;
+      el("styleForm").append(button);
+    }
+    return button;
+  }
+  const retryButton = getRetryButton();
+  async function loadStyle() {
+    if (loading) return;
+    loading = true;
+    if (retryButton) {
+      retryButton.hidden = true;
+      retryButton.disabled = true;
+    }
+    message("กำลังโหลดสำนวน…");
+    try {
+      const response = await fetch("api/style");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "โหลดสำนวนไม่สำเร็จ");
+      ready = true;
+      el("styleFields").disabled = false;
+      version = data.version;
+      el("styleGuide").value = data.guide;
+      const examplesEl = el("styleExamples");
+      if (typeof examplesEl.replaceChildren === "function") examplesEl.replaceChildren();
+      else examplesEl.innerHTML = "";
+      data.examples.forEach((example) => add(example.source, example.thai));
+      dirty = false;
+      if (retryButton) retryButton.hidden = true;
+      message("เลือกแนวสำนวนและตัวอย่าง แล้วกดอนุมัติและบันทึก");
+    } catch (error) {
+      ready = false;
+      el("styleFields").disabled = true;
+      message(error?.message || "โหลดสำนวนไม่สำเร็จ");
+      if (retryButton) {
+        retryButton.hidden = false;
+        retryButton.disabled = false;
+      }
+    } finally {
+      loading = false;
+    }
+  }
+  if (retryButton) retryButton.addEventListener("click", () => { loadStyle(); });
+  loadStyle();
 })();

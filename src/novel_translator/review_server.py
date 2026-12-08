@@ -1,19 +1,22 @@
 """Local-only editor for comparing source paragraphs with saved translations."""
 
 import json
+import logging
 import re
 import sqlite3
 import webbrowser
 from threading import BoundedSemaphore
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import OperationalError as SAOperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from novel_translator.db.models import Book, Chapter, Character, Glossary, GlossaryRule, Paragraph, TranslationRevision, TranslationRow
+from novel_translator.http_base import LocalHTTPHandler, is_sqlite_busy_error
 from novel_translator.memory.names import normalize_names
 from novel_translator.memory.style import get_style, save_style
 from novel_translator.memory.voice import read_voice, write_voice
@@ -21,6 +24,8 @@ from novel_translator.memory.messages import list_messages, save_message
 from novel_translator.pipeline.revision import suggest_revision
 from novel_translator.pipeline.quality import check_quality
 from novel_translator.pipeline.scene_review import check_scene, scene_groups
+
+logger = logging.getLogger(__name__)
 
 
 STATIC = Path(__file__).with_name("static")
@@ -46,20 +51,11 @@ def backup_database(factory: sessionmaker[Session], output: Path = Path("data/ba
 
 def make_review_handler(factory: sessionmaker[Session], book_id: int, client_factory=None, context_budget=1600):
     suggestion_lock = BoundedSemaphore(1)
-    class ReviewHandler(BaseHTTPRequestHandler):
-        def respond(self, status: int, payload: dict | bytes, content_type: str = "application/json"):
-            body = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", f"{content_type}; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(body)
+    class ReviewHandler(LocalHTTPHandler):
+        respond = LocalHTTPHandler.reply
 
         def do_GET(self):
-            if self.headers.get("Host") not in (f"127.0.0.1:{self.server.server_port}",
-                                                f"localhost:{self.server.server_port}"):
+            if not self.is_local_request():
                 return self.respond(403, {"error": "Local browser only"})
             path = urlsplit(self.path).path
             static = {"/": ("review.html", "text/html"), "/review.css": ("review.css", "text/css"),
@@ -142,22 +138,11 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
             match = scene or quality or suggestion or restore or SAVE_PATH.fullmatch(path)
             if match is None and path not in ("/api/style", "/api/messages", "/api/memory", "/api/memory/preview"):
                 return self.respond(404, {"error": "Not found"})
-            origin = self.headers.get("Origin")
-            host = self.headers.get("Host")
-            if host not in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}") or (
-                origin is not None and origin not in (f"http://127.0.0.1:{self.server.server_port}",
-                                                     f"http://localhost:{self.server.server_port}")
-            ):
+            if not self.is_local_request(write=True):
                 return self.respond(403, {"error": "Local browser only"})
-            if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
-                return self.respond(415, {"error": "JSON required"})
-            try:
-                size = int(self.headers.get("Content-Length", ""))
-                if not 0 < size <= 100_000:
-                    raise ValueError
-                data = json.loads(self.rfile.read(size))
-            except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
-                return self.respond(400, {"error": "Invalid request"})
+            data, parse_error = self.read_json(max_bytes=100_000)
+            if parse_error is not None:
+                return self.respond(parse_error[0], {"error": parse_error[1]})
             if suggestion or quality or scene:
                 if client_factory is None:
                     return self.respond(503, {"error": "Revision provider is not configured"})
@@ -178,7 +163,13 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                     return self.respond(404, {"error": str(exc)})
                 except RuntimeError as exc:
                     return self.respond(409, {"error": str(exc)})
+                except (SAOperationalError, sqlite3.OperationalError) as exc:
+                    if is_sqlite_busy_error(exc):
+                        raise
+                    logger.exception("Unexpected database error during review request %s", path)
+                    return self.respond(502, {"error": "เรียกโมเดลไม่สำเร็จ ตรวจการตั้งค่า provider และลองใหม่"})
                 except Exception:
+                    logger.exception("Unexpected error during review request %s", path)
                     return self.respond(502, {"error": "เรียกโมเดลไม่สำเร็จ ตรวจการตั้งค่า provider และลองใหม่"})
                 finally:
                     suggestion_lock.release()

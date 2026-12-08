@@ -1,7 +1,10 @@
 const select = document.getElementById("chapterSelect");
+const prevButton = document.getElementById("prevChapter");
+const nextButton = document.getElementById("nextChapter");
 const paragraphs = document.getElementById("paragraphs");
 const status = document.getElementById("status");
 let requestNumber = 0;
+let chapters = [];
 let currentChapter = null;
 let saving = 0;
 let checking = 0;
@@ -9,6 +12,40 @@ window.isChecking = () => checking > 0;
 window.setChecking = (delta) => { checking = Math.max(0, checking + delta); };
 const hasUnsaved = () => [...paragraphs.querySelectorAll("textarea")]
   .some((field) => !field.disabled && field.value !== field.dataset.saved);
+
+function updateChapterNav() {
+  const index = chapters.indexOf(currentChapter);
+  if (prevButton) prevButton.disabled = index <= 0;
+  if (nextButton) nextButton.disabled = index < 0 || index >= chapters.length - 1;
+}
+
+function syncChapterUrl(number) {
+  if (typeof history === "undefined" || typeof history.replaceState !== "function") return;
+  const params = new URLSearchParams(typeof location !== "undefined" ? location.search : "");
+  params.set("chapter", String(number));
+  history.replaceState(null, "", `?${params.toString()}`);
+}
+
+function canSwitchChapter() {
+  if (saving || checking) {
+    if (currentChapter !== null) select.value = String(currentChapter);
+    status.textContent = saving ? "รอบันทึกให้เสร็จก่อนเปลี่ยนตอน" : "รอการตรวจปัจจุบันให้เสร็จก่อนเปลี่ยนตอน";
+    return false;
+  }
+  if (hasUnsaved() && !confirm("มีคำแปลที่ยังไม่ได้บันทึก ต้องการเปลี่ยนตอนหรือไม่?")) {
+    if (currentChapter !== null) select.value = String(currentChapter);
+    return false;
+  }
+  return true;
+}
+
+function stepChapter(delta) {
+  const index = chapters.indexOf(currentChapter);
+  const target = index >= 0 ? chapters[index + delta] : undefined;
+  if (target === undefined) return;
+  if (!canSwitchChapter()) return;
+  loadChapter(target);
+}
 
 async function jsonResponse(response) {
   const data = await response.json();
@@ -155,40 +192,45 @@ async function loadChapter(number) {
     paragraphs.replaceChildren(fragment);
     currentChapter = number;
     select.value = String(number);
+    updateChapterNav();
+    syncChapterUrl(number);
     if (window.setQualityChapter) window.setQualityChapter(number, data.paragraphs);
     if (window.setSceneChapter) window.setSceneChapter(number, data.paragraphs, data.scenes);
     status.textContent = `ตอนที่ ${number} · ${data.paragraphs.length} ย่อหน้า`;
   } catch (error) {
     if (request === requestNumber) {
       if (currentChapter !== null) select.value = String(currentChapter);
+      updateChapterNav();
       status.textContent = error.message;
     }
   }
 }
 
 select.addEventListener("change", () => {
-  if (saving || checking) {
-    if (currentChapter !== null) select.value = String(currentChapter);
-    status.textContent = saving ? "รอบันทึกให้เสร็จก่อนเปลี่ยนตอน" : "รอการตรวจปัจจุบันให้เสร็จก่อนเปลี่ยนตอน";
-    return;
-  }
-  if (hasUnsaved() && !confirm("มีคำแปลที่ยังไม่ได้บันทึก ต้องการเปลี่ยนตอนหรือไม่?")) {
-    if (currentChapter !== null) select.value = String(currentChapter);
-    return;
-  }
+  if (!canSwitchChapter()) return;
   loadChapter(Number(select.value));
 });
+if (prevButton) prevButton.addEventListener("click", () => stepChapter(-1));
+if (nextButton) nextButton.addEventListener("click", () => stepChapter(1));
 window.addEventListener("beforeunload", (event) => {
   if (saving || hasUnsaved()) event.preventDefault();
 });
 fetch("api/review.json").then(jsonResponse).then((data) => {
   document.getElementById("bookTitle").textContent = data.book;
-  for (const number of data.chapters) {
+  chapters = Array.isArray(data.chapters) ? data.chapters : [];
+  for (const number of chapters) {
     const option = document.createElement("option");
     option.value = number;
     option.textContent = `ตอนที่ ${number}`;
     select.append(option);
   }
-  if (data.chapters.length) loadChapter(data.chapters[0]);
-  else status.textContent = "ยังไม่มีตอนในเล่มนี้";
+  updateChapterNav();
+  if (chapters.length) {
+    const raw = typeof location !== "undefined" ? new URLSearchParams(location.search).get("chapter") : null;
+    const requested = raw !== null && /^\d+$/.test(raw) ? Number(raw) : NaN;
+    const initial = chapters.includes(requested) ? requested : chapters[0];
+    loadChapter(initial);
+  } else {
+    status.textContent = "ยังไม่มีตอนในเล่มนี้";
+  }
 }).catch((error) => { status.textContent = error.message; });

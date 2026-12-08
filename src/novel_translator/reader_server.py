@@ -6,16 +6,27 @@ import re
 import shutil
 import threading
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from novel_translator.http_base import LocalHTTPHandler
 
 
 STATIC = Path(__file__).with_name("static")
 CHAPTER = re.compile(r"chapter_(\d+)\.txt")
 SECTIONS = Path("config/reader_sections.json")
+_PACKAGE_SECTIONS = Path(__file__).resolve().parents[2] / "config" / "reader_sections.json"
 _INDEX_CACHE_LOCK = threading.Lock()
 _INDEX_CACHE: dict[tuple[Path, Path], tuple[tuple, dict]] = {}
+
+
+def resolve_sections_path(sections_path: Path | None = None) -> Path:
+    """Resolve reader_sections.json from CWD first, falling back to repo config."""
+    candidate = SECTIONS if sections_path is None else sections_path
+    if candidate == SECTIONS and not candidate.is_file() and _PACKAGE_SECTIONS.is_file():
+        return _PACKAGE_SECTIONS
+    return candidate
 
 
 def group_chapters(numbers: list[int], definitions: list[dict]) -> list[dict]:
@@ -89,6 +100,7 @@ def _read_chapter_title(path: Path, number: int) -> dict | None:
 
 
 def chapter_index(folder: Path, sections_path: Path = SECTIONS) -> dict:
+    sections_path = resolve_sections_path(sections_path)
     folder_key = folder.resolve()
     sections_key = sections_path.resolve()
     chapters_meta, files_snapshot = _chapter_snapshot(folder)
@@ -152,43 +164,32 @@ def build_reader_site(folder: Path, output: Path = Path("data/output/reader_site
 def make_handler(folder: Path, sections_path: Path = SECTIONS):
     folder = folder.resolve()
 
-    class ReaderHandler(BaseHTTPRequestHandler):
-        def send_content(self, content: bytes, content_type: str, status: int = 200):
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(content)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(content)
-
+    class ReaderHandler(LocalHTTPHandler):
         def do_GET(self):
-            if self.headers.get("Host") not in (f"127.0.0.1:{self.server.server_port}",
-                                                f"localhost:{self.server.server_port}"):
-                self.send_content(b"Local browser only", "text/plain; charset=utf-8", 403)
+            if not self.is_local_request():
+                self.send_text(403, "Local browser only")
                 return
             path = urlsplit(self.path).path
             static = {"/": ("reader.html", "text/html"), "/reader.css": ("reader.css", "text/css"),
                       "/reader.js": ("reader.js", "text/javascript")}
             if path in static:
                 name, content_type = static[path]
-                self.send_content((STATIC / name).read_bytes(), content_type + "; charset=utf-8")
+                self.send_bytes(200, (STATIC / name).read_bytes(), content_type)
             elif path == "/api/chapters.json":
                 try:
                     index = chapter_index(folder, sections_path)
                 except ValueError as error:
-                    self.send_content(str(error).encode("utf-8"), "text/plain; charset=utf-8", 400)
+                    self.send_text(400, str(error))
                     return
-                data = json.dumps(index, ensure_ascii=False).encode("utf-8")
-                self.send_content(data, "application/json; charset=utf-8")
+                self.send_json(200, index)
             elif match := re.fullmatch(r"/api/chapter/(\d+)\.txt", path):
                 chapter = folder / f"chapter_{int(match.group(1)):04d}.txt"
                 if chapter.is_file():
-                    self.send_content(chapter.read_bytes(), "text/plain; charset=utf-8")
+                    self.send_bytes(200, chapter.read_bytes(), "text/plain")
                 else:
-                    self.send_content(b"Chapter not found", "text/plain; charset=utf-8", 404)
+                    self.send_text(404, "Chapter not found")
             else:
-                self.send_content(b"Not found", "text/plain; charset=utf-8", 404)
+                self.send_text(404, "Not found")
 
     return ReaderHandler
 

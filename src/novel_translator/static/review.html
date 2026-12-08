@@ -16,7 +16,11 @@
 <body>
   <header class="topbar">
     <div><span class="eyebrow">NOVEL TRANSLATOR</span><h1>ตรวจและแก้คำแปล</h1><p id="bookTitle">กำลังโหลด…</p></div>
-    <label>เลือกตอน <select id="chapterSelect" aria-label="เลือกตอน"></select></label>
+    <div class="actions">
+      <button id="prevChapter" type="button" disabled aria-label="ตอนก่อนหน้า">← ตอนก่อนหน้า</button>
+      <label>เลือกตอน <select id="chapterSelect" aria-label="เลือกตอน"></select></label>
+      <button id="nextChapter" type="button" disabled aria-label="ตอนถัดไป">ตอนถัดไป →</button>
+    </div>
   </header>
   <main>
     <details id="stylePanel" class="memory-panel">
@@ -31,6 +35,7 @@
           <div class="actions"><button id="styleAdd" type="button">เพิ่มตัวอย่าง</button><button type="submit">อนุมัติและบันทึกสำนวน</button></div>
         </fieldset>
         <p id="styleStatus" role="status"></p>
+        <button id="styleRetry" type="button" hidden>ลองโหลดสำนวนอีกครั้ง</button>
       </form>
     </details>
     <details class="memory-panel">

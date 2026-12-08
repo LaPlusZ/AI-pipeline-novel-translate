@@ -395,13 +395,24 @@ window.addEventListener("pagehide", flushOnHide);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") flushOnHide();
 });
+function isEditableTarget(node) {
+  if (!node) return false;
+  if (node.isContentEditable || node.contentEditable === "true") return true;
+  const tag = typeof node.tagName === "string" ? node.tagName.toUpperCase() : "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (typeof HTMLInputElement !== "undefined" && node instanceof HTMLInputElement) return true;
+  return false;
+}
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeDrawer();
-  if (event.key === "/" && document.activeElement !== $("search")) {
+  if (event.key === "/" && !event.altKey && !event.ctrlKey && !event.metaKey
+      && !isEditableTarget(event.target) && !isEditableTarget(document.activeElement)
+      && document.activeElement !== $("search")) {
     event.preventDefault();
     $("search").focus();
   }
-  if (document.activeElement instanceof HTMLInputElement) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
   const index = chapters.indexOf(current);
   if (event.key === "ArrowLeft" && index > 0) loadChapter(chapters[index - 1]);
   if (event.key === "ArrowRight" && index < chapters.length - 1) loadChapter(chapters[index + 1]);

@@ -1,8 +1,7 @@
 """Local translation dashboard backed by the existing pipeline."""
 
-import json
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
@@ -12,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from novel_translator.config import Settings
 from novel_translator.db.models import Book, Chapter, Chunk, LLMUsage, TranslationJob
+from novel_translator.http_base import LocalHTTPHandler
 from novel_translator.pipeline.orchestrator import reconcile_orphaned_jobs, resume_book, translate_book
 
 
@@ -41,26 +41,9 @@ def make_dashboard_handler(factory: sessionmaker[Session], book_id: int, setting
         reconcile_orphaned_jobs(factory, book_id, "Interrupted during dashboard shutdown")
         return not still_alive
 
-    class DashboardHandler(BaseHTTPRequestHandler):
-        def reply(self, status, payload, kind="application/json"):
-            body = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", f"{kind}; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def local(self, write=False):
-            port = self.server.server_port
-            hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
-            origin = self.headers.get("Origin")
-            return self.headers.get("Host") in hosts and (not write or origin is None or origin in
-                (f"http://127.0.0.1:{port}", f"http://localhost:{port}"))
-
+    class DashboardHandler(LocalHTTPHandler):
         def do_GET(self):
-            if not self.local():
+            if not self.is_local_request():
                 return self.reply(403, {"error": "Local browser only"})
             path = urlsplit(self.path).path
             static = {"/": ("dashboard.html", "text/html"), "/dashboard.js": ("dashboard.js", "text/javascript"),
@@ -98,20 +81,14 @@ def make_dashboard_handler(factory: sessionmaker[Session], book_id: int, setting
                                           "status": latest.status, "cloud_only": latest.cloud_only} if latest else None})
 
         def do_POST(self):
-            if not self.local(write=True):
+            if not self.is_local_request(write=True):
                 return self.reply(403, {"error": "Local browser only"})
             path = urlsplit(self.path).path
             if path not in ("/api/dashboard/start", "/api/dashboard/retry"):
                 return self.reply(404, {"error": "Not found"})
-            if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
-                return self.reply(415, {"error": "JSON required"})
-            try:
-                size = int(self.headers.get("Content-Length", ""))
-                if not 0 < size <= 1000:
-                    raise ValueError
-                data = json.loads(self.rfile.read(size))
-            except (ValueError, TypeError, UnicodeDecodeError):
-                return self.reply(400, {"error": "Invalid request"})
+            data, parse_error = self.read_json(max_bytes=1000)
+            if parse_error is not None:
+                return self.reply(parse_error[0], {"error": parse_error[1]})
             if not isinstance(data, dict):
                 return self.reply(400, {"error": "Invalid request"})
             if path.endswith("/start"):
