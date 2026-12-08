@@ -37,12 +37,22 @@
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scene: scene.id, paragraphs: snapshots })
       }));
-      const stale = () => snapshots.some((item) => fieldFor(item.id)?.value !== item.expected);
+      const expectedValues = new Map(snapshots.map((item) => [item.id, item.expected]));
+      const acceptedIds = new Set();
+      const stale = () => snapshots.some((item) => fieldFor(item.id)?.value !== expectedValues.get(item.id));
       const staleNotes = [];
-      const refresh = () => staleNotes.forEach(([note, accept]) => {
-        const changed = stale(); accept.disabled = changed;
-        note.textContent = changed ? "ข้อความในฉากเปลี่ยนแล้ว บันทึกและตรวจใหม่ก่อนรับข้อเสนอ" : "";
-      });
+      const refresh = () => {
+        const changed = stale();
+        staleNotes.forEach(([id, note, accept]) => {
+          if (acceptedIds.has(id)) {
+            accept.disabled = true;
+            note.textContent = "นำข้อเสนอไปใส่ในช่องแก้ไขแล้ว ตรวจข้อความและกดบันทึก";
+            return;
+          }
+          accept.disabled = changed;
+          note.textContent = changed ? "ข้อความในฉากเปลี่ยนแล้ว บันทึกและตรวจใหม่ก่อนรับข้อเสนอ" : "";
+        });
+      };
       for (const suggestion of data.suggestions) {
         const card = document.createElement("section"); card.className = "quality-finding";
         const heading = document.createElement("strong"); heading.textContent = "ข้อเสนอหลังเทียบต้นฉบับ"; card.append(heading);
@@ -61,15 +71,17 @@
         const accept = document.createElement("button"); accept.type = "button"; accept.textContent = "รับข้อเสนอในช่องแก้ไข";
         const dismiss = document.createElement("button"); dismiss.type = "button"; dismiss.textContent = "ปฏิเสธข้อเสนอ";
         const note = document.createElement("p"); note.className = "note";
-        staleNotes.push([note, accept]);
+        staleNotes.push([suggestion.id, note, accept]);
         accept.addEventListener("click", () => {
-          if (saving || stale()) { refresh(); return; }
+          if (saving || acceptedIds.has(suggestion.id) || stale()) { refresh(); return; }
           const field = fieldFor(suggestion.id);
+          if (!field) return;
+          acceptedIds.add(suggestion.id);
+          expectedValues.set(suggestion.id, suggestion.text);
           field.value = suggestion.text; field.dispatchEvent(new Event("input", { bubbles: true }));
           const target = el(`paragraph-${suggestion.id}`);
-          target.scrollIntoView({ behavior: "smooth", block: "start" }); field.focus({ preventScroll: true });
-          accept.disabled = true;
-          note.textContent = "นำข้อเสนอไปใส่ในช่องแก้ไขแล้ว ตรวจข้อความและกดบันทึก";
+          target?.scrollIntoView({ behavior: "smooth", block: "start" }); field.focus({ preventScroll: true });
+          refresh();
         });
         dismiss.addEventListener("click", () => card.remove());
         const actions = document.createElement("div"); actions.className = "actions";
