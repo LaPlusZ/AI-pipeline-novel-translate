@@ -372,17 +372,29 @@ def test_deploy_reader_sync_config_migrates_before_deploy(tmp_path, monkeypatch)
     book_id = import_book(factory, source, settings)
     translate_book(factory, book_id, 1, 1, settings, FakeCloud(), None)
     calls = []
+    captured_configs = []
+    config_paths = []
+    def fake_run(args, check):
+        calls.append(args)
+        if "--config" in args:
+            cfg_path = Path(args[args.index("--config") + 1])
+            config_paths.append(cfg_path)
+            captured_configs.append(json.loads(cfg_path.read_text(encoding="utf-8")))
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(cli.shutil, "which", lambda name: "npx")
-    monkeypatch.setattr(cli.subprocess, "run", lambda args, check: calls.append(args))
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
     output = tmp_path / "output"
     cli.deploy_reader(book_id=book_id, worker="existing-worker", output=output, site=tmp_path / "site",
                       sync_database_id="12345678-1234-1234-1234-123456789abc")
-    config = json.loads((output / "reader-sync-wrangler.json").read_text(encoding="utf-8"))
+    assert captured_configs
+    config = captured_configs[0]
     assert config["d1_databases"][0]["binding"] == "PROGRESS"
     assert config["assets"]["binding"] == "ASSETS"
     assert calls[1][3:5] == ["d1", "execute"]
     assert calls[2][3] == "deploy"
+    assert not (output / "reader-sync-wrangler.json").exists()
+    assert not (output / "reader-sync-migrations.sql").exists()
+    assert all(not path.exists() for path in config_paths)
 
 
 def test_episode_folder_import_and_append(tmp_path):

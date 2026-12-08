@@ -5,11 +5,13 @@ import logging
 import re
 import shutil
 import subprocess
+import tempfile
+from sqlalchemy import case, func, select
 import typer
 
-from novel_translator.config import load_settings
+from novel_translator.config import load_settings, resolve_project_path
 from novel_translator.dashboard_server import serve_dashboard
-from novel_translator.db.models import Book
+from novel_translator.db.models import Book, Chapter, Chunk
 from novel_translator.db.session import session_factory
 from novel_translator.export.txt_writer import export_book, safe_book_slug
 from novel_translator.export.qa import check_export
@@ -78,6 +80,41 @@ def discover(book_id: int = typer.Option(...), start: int = 1, end: int = 10):
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     typer.echo(f"New entries awaiting approval: {added}; chapters already scanned: {skipped}")
+
+
+@app.command()
+def books():
+    """List all imported books with chapter counts, chunk progress, and export folder slug."""
+    settings = load_settings()
+    factory = session_factory(settings.database_url)
+    with factory() as session:
+        rows = list(session.scalars(select(Book).order_by(Book.id)))
+        if not rows:
+            typer.echo("No books imported.")
+            return
+        chapter_counts = dict(session.execute(
+            select(Chapter.book_id, func.count(Chapter.id)).group_by(Chapter.book_id)
+        ).all())
+        chunk_counts = {
+            book_id: (completed, total)
+            for book_id, completed, total in session.execute(
+                select(
+                    Chapter.book_id,
+                    func.coalesce(func.sum(case((Chunk.status == "completed", 1), else_=0)), 0),
+                    func.count(Chunk.id),
+                )
+                .join(Chunk, Chunk.chapter_id == Chapter.id)
+                .group_by(Chapter.book_id)
+            ).all()
+        }
+        for book in rows:
+            chapters = chapter_counts.get(book.id, 0)
+            completed, total = chunk_counts.get(book.id, (0, 0))
+            slug = safe_book_slug(book.title)
+            typer.echo(
+                f"ID {book.id} | {book.title} | chapters: {chapters} | "
+                f"chunks: {completed}/{total} | slug: {slug}"
+            )
 
 
 @app.command()
@@ -197,18 +234,33 @@ def deploy_reader(book_id: int = typer.Option(...), worker: str = typer.Option(.
             raise ValueError("Invalid Cloudflare D1 database ID")
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", sync_database_name):
             raise ValueError("Invalid Cloudflare D1 database name")
-        config = (output / "reader-sync-wrangler.json").resolve()
-        config.write_text(json.dumps({"name": worker, "main": str(Path("cloudflare/reader-worker.js").resolve()),
-            "compatibility_date": date.today().isoformat(), "keep_vars": True,
-            "assets": {"directory": str(site.resolve()), "binding": "ASSETS", "run_worker_first": ["/api/sync"]},
-            "d1_databases": [{"binding": "PROGRESS", "database_name": sync_database_name,
-                              "database_id": sync_database_id}]}, indent=2), encoding="utf-8")
-        migrations = (output / "reader-sync-migrations.sql").resolve()
-        migrations.write_text("\n\n".join(path.read_text(encoding="utf-8")
-            for path in sorted(Path("cloudflare/migrations").glob("*.sql"))), encoding="utf-8")
-        subprocess.run([*wrangler, "d1", "execute", sync_database_name, "--remote", "--file",
-                        str(migrations), "--config", str(config)], check=True)
-        subprocess.run([*wrangler, "deploy", "--config", str(config), "--no-autoconfig"], check=True)
+        worker_script = resolve_project_path("cloudflare/reader-worker.js").resolve()
+        migrations_dir = resolve_project_path("cloudflare/migrations").resolve()
+        if not worker_script.is_file():
+            raise ValueError(f"Cloudflare Worker script not found: {worker_script}")
+        migration_files = sorted(migrations_dir.glob("*.sql"))
+        if not migration_files:
+            raise ValueError(f"No Cloudflare D1 migration files found in {migrations_dir}")
+        with tempfile.TemporaryDirectory(prefix="novel-reader-deploy-") as tmp_dir:
+            tmp_root = Path(tmp_dir)
+            config = (tmp_root / "reader-sync-wrangler.json").resolve()
+            config.write_text(json.dumps({
+                "name": worker,
+                "main": str(worker_script),
+                "compatibility_date": date.today().isoformat(),
+                "keep_vars": True,
+                "assets": {"directory": str(site.resolve()), "binding": "ASSETS", "run_worker_first": ["/api/sync"]},
+                "d1_databases": [{"binding": "PROGRESS", "database_name": sync_database_name,
+                                  "database_id": sync_database_id}],
+            }, indent=2), encoding="utf-8")
+            migrations = (tmp_root / "reader-sync-migrations.sql").resolve()
+            migrations.write_text(
+                "\n\n".join(path.read_text(encoding="utf-8") for path in migration_files),
+                encoding="utf-8",
+            )
+            subprocess.run([*wrangler, "d1", "execute", sync_database_name, "--remote", "--file",
+                            str(migrations), "--config", str(config)], check=True)
+            subprocess.run([*wrangler, "deploy", "--config", str(config), "--no-autoconfig"], check=True)
     else:
         subprocess.run([*wrangler, "deploy", "--name", worker, "--assets", str(site.resolve()),
                         "--compatibility-date", date.today().isoformat(), "--keep-vars", "--no-autoconfig"], check=True)
