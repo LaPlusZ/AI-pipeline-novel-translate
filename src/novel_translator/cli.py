@@ -9,8 +9,9 @@ import typer
 
 from novel_translator.config import load_settings
 from novel_translator.dashboard_server import serve_dashboard
+from novel_translator.db.models import Book
 from novel_translator.db.session import session_factory
-from novel_translator.export.txt_writer import export_book
+from novel_translator.export.txt_writer import export_book, safe_book_slug
 from novel_translator.export.qa import check_export
 from novel_translator.ingestion.shadowslave import scrape_chapters
 from novel_translator.llm.clients import CloudClient, LocalClient
@@ -102,10 +103,31 @@ def export(book_id: int = typer.Option(...), combined: bool = False, allow_incom
     typer.echo(f"Exported {len(paths)} files to {output}")
 
 
+DEFAULT_EXPORT_ROOT = Path("data/output")
+DEFAULT_READER_PATH = DEFAULT_EXPORT_ROOT / "shadow_slave"
+
+
+def _resolve_book_export_path(factory, book_id: int, base_output: Path = DEFAULT_EXPORT_ROOT) -> Path:
+    with factory() as session:
+        book = session.get(Book, book_id)
+        if book is None:
+            raise ValueError(f"Unknown book ID {book_id}")
+        return base_output / safe_book_slug(book.title)
+
+
+def _resolve_reader_path(path: Path | None, book_id: int | None, base_output: Path = DEFAULT_EXPORT_ROOT) -> Path:
+    if path is not None:
+        return path
+    if book_id is not None:
+        factory = session_factory(load_settings().database_url)
+        return _resolve_book_export_path(factory, book_id, base_output)
+    return DEFAULT_READER_PATH
+
+
 @app.command()
-def read(path: Path = Path("data/output/shadow_slave"), port: int = 8765):
+def read(path: Path | None = None, port: int = 8765, book_id: int | None = None):
     """Open a local reader for exported chapter TXT files."""
-    serve_reader(path, port)
+    serve_reader(_resolve_reader_path(path, book_id), port)
 
 
 @app.command()
@@ -126,16 +148,19 @@ def dashboard(book_id: int = typer.Option(...), port: int = 8767):
 
 
 @app.command("build-reader")
-def build_reader(path: Path = Path("data/output/shadow_slave"), output: Path = Path("data/output/reader_site")):
+def build_reader(path: Path | None = None, output: Path = Path("data/output/reader_site"),
+                 book_id: int | None = None):
     """Build a static reader folder for private hosting."""
-    count = build_reader_site(path, output)
+    count = build_reader_site(_resolve_reader_path(path, book_id), output)
     typer.echo(f"Built {count} chapters in {output}")
 
 
 @app.command("check-reader")
-def check_reader(book_id: int = typer.Option(...), path: Path = Path("data/output/shadow_slave")):
+def check_reader(book_id: int = typer.Option(...), path: Path | None = None):
     """Review exported chapters before publishing."""
-    issues = check_export(session_factory(load_settings().database_url), book_id, path)
+    factory = session_factory(load_settings().database_url)
+    folder = path if path is not None else _resolve_book_export_path(factory, book_id)
+    issues = check_export(factory, book_id, folder)
     for issue in issues:
         typer.echo(issue)
     typer.echo(f"Reader check: {len(issues)} issue(s)")
