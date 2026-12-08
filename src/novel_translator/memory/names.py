@@ -22,20 +22,44 @@ def approve_name(session: Session, book_id: int, name: str, thai_name: str,
     character.approved = True
 
 
-def normalize_names(text: str, characters: list[Character]) -> str:
+def compile_name_rules(
+    characters: list[Character],
+) -> tuple[re.Pattern[str] | None, dict[str, str], dict[str, Character]]:
+    """Build a single-pass longest-match regex protecting all canonical Thai names."""
+    canonicals: set[str] = set()
+    mapping: dict[str, str] = {}
+    owners: dict[str, Character] = {}
     for character in characters:
         canonical = character.thai_name
         if not character.approved or not canonical:
             continue
-        variants = sorted({character.name, *json.loads(character.aliases)} - {canonical}, key=len, reverse=True)
-        for variant in variants:
-            if not variant:
+        canonicals.add(canonical)
+        mapping[canonical] = canonical
+    has_variants = False
+    for character in characters:
+        canonical = character.thai_name
+        if not character.approved or not canonical:
+            continue
+        aliases = json.loads(character.aliases) if character.aliases else []
+        for variant in (character.name, *aliases):
+            if not variant or variant in canonicals:
                 continue
-            if variant.isascii():
-                pattern = rf"(?<![A-Za-z]){re.escape(variant)}(?![A-Za-z])"
-                text = re.sub(pattern, canonical, text)
-            else:
-                suffix = canonical[len(variant):] if canonical.startswith(variant) else ""
-                pattern = re.escape(variant) + (rf"(?!{re.escape(suffix[0])})" if suffix else "")
-                text = re.sub(pattern, canonical, text)
-    return text
+            if variant not in mapping:
+                mapping[variant] = canonical
+                owners[variant] = character
+                has_variants = True
+    if not has_variants:
+        return None, mapping, owners
+    tokens = sorted(mapping, key=lambda token: (-len(token), 0 if token in canonicals else 1, token))
+    branches = [
+        rf"(?<![A-Za-z]){re.escape(token)}(?![A-Za-z])" if token.isascii() else re.escape(token)
+        for token in tokens
+    ]
+    return re.compile("|".join(branches)), mapping, owners
+
+
+def normalize_names(text: str, characters: list[Character]) -> str:
+    pattern, mapping, _ = compile_name_rules(characters)
+    if pattern is None:
+        return text
+    return pattern.sub(lambda match: mapping[match.group(0)], text)

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from novel_translator.db.models import Book, Chapter, Character
-from novel_translator.memory.names import normalize_names
+from novel_translator.memory.names import compile_name_rules
 
 
 CHAPTER_FILE = re.compile(r"chapter_(\d+)\.txt")
@@ -36,13 +36,21 @@ def check_export(factory: sessionmaker[Session], book_id: int, folder: Path) -> 
     issues = [f"chapter {number}: missing export" for number in sorted(expected - files.keys())]
     issues += [f"chapter {number}: not in book {book_id}" for number in sorted(files.keys() - expected)]
 
+    name_pattern, _, name_owners = compile_name_rules(names)
+
     for number in sorted(files.keys() & expected):
         for line_number, line in enumerate(files[number].read_text(encoding="utf-8-sig").splitlines(), 1):
             if not line.strip() or re.fullmatch(r"บทที่\s+\d+", line.strip()):
                 continue
             if not THAI.search(line) and len(ENGLISH_WORD.findall(line)) >= 8:
                 issues.append(f"chapter {number} line {line_number}: English-only text (review translation)")
-            for character in names:
-                if normalize_names(line, [character]) != line:
-                    issues.append(f"chapter {number} line {line_number}: name spelling for {character.name!r}; use {character.thai_name!r}")
+            if name_pattern is not None:
+                matched_ids = {
+                    id(name_owners[match.group(0)])
+                    for match in name_pattern.finditer(line)
+                    if match.group(0) in name_owners
+                }
+                for character in names:
+                    if id(character) in matched_ids:
+                        issues.append(f"chapter {number} line {line_number}: name spelling for {character.name!r}; use {character.thai_name!r}")
     return issues
