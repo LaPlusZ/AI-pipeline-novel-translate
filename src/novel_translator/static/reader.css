@@ -6,7 +6,6 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
 body { margin: 0; --paper: #f7f5ef; --panel: #efede5; --ink: #262925; --muted: #777b71; --line: #deded5; --accent: #567766; --accent-soft: #e1e9df; background: var(--paper); color: var(--ink); }
 body[data-theme="dark"] { --paper: #1b211f; --panel: #242c29; --ink: #e8e8df; --muted: #a2aaa2; --line: #38443f; --accent: #b2d3bc; --accent-soft: #35473c; }
 button, input, textarea { font: inherit; }

@@ -1,8 +1,10 @@
 """Local web reader for exported chapter TXT files."""
 
 import json
+import os
 import re
 import shutil
+import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +14,8 @@ from urllib.parse import urlsplit
 STATIC = Path(__file__).with_name("static")
 CHAPTER = re.compile(r"chapter_(\d+)\.txt")
 SECTIONS = Path("config/reader_sections.json")
+_INDEX_CACHE_LOCK = threading.Lock()
+_INDEX_CACHE: dict[tuple[Path, Path], tuple[tuple, dict]] = {}
 
 
 def group_chapters(numbers: list[int], definitions: list[dict]) -> list[dict]:
@@ -39,19 +43,85 @@ def chapter_numbers(folder: Path) -> list[int]:
                   if item.is_file() and (match := CHAPTER.fullmatch(item.name)))
 
 
+def _chapter_snapshot(folder: Path) -> tuple[list[tuple[int, str]], tuple[tuple[str, int, int], ...]]:
+    entries: list[tuple[int, str, int, int]] = []
+    with os.scandir(folder) as it:
+        for entry in it:
+            if not entry.is_file():
+                continue
+            match = CHAPTER.fullmatch(entry.name)
+            if not match:
+                continue
+            stat = entry.stat()
+            entries.append((int(match.group(1)), entry.name, stat.st_mtime_ns, stat.st_size))
+    entries.sort(key=lambda item: (item[0], item[1]))
+    chapters = [(item[0], item[1]) for item in entries]
+    snapshot = tuple((item[1], item[2], item[3]) for item in entries)
+    return chapters, snapshot
+
+
+def _sections_snapshot(sections_path: Path) -> tuple[bool, int, int]:
+    try:
+        stat = sections_path.stat()
+        return (True, stat.st_mtime_ns, stat.st_size)
+    except FileNotFoundError:
+        return (False, 0, 0)
+
+
+def _clone_index(index: dict) -> dict:
+    return {
+        "book": index["book"],
+        "chapters": list(index["chapters"]),
+        "sections": [{**section, "chapters": list(section["chapters"])} for section in index["sections"]],
+        "titles": {key: dict(value) for key, value in index["titles"].items()},
+    }
+
+
+def _read_chapter_title(path: Path, number: int) -> dict | None:
+    with path.open(encoding="utf-8-sig") as chapter:
+        lines = (line.strip() for _, line in zip(range(8), chapter))
+        first = next((line for line in lines if line and not re.fullmatch(r"บทที่\s*\d+", line)), "")
+    title = re.split(r":\s*|\s+[—–-]\s+", first)[-1].strip()
+    if (len(first) <= 200 and title != first
+            and re.search(rf"บทที่\s*{number}(?!\d)", first)):
+        return {"title": title, "line": first}
+    return None
+
+
 def chapter_index(folder: Path, sections_path: Path = SECTIONS) -> dict:
-    definitions = json.loads(sections_path.read_text(encoding="utf-8")).get(folder.name, []) if sections_path.exists() else []
-    numbers = chapter_numbers(folder)
+    folder_key = folder.resolve()
+    sections_key = sections_path.resolve()
+    chapters_meta, files_snapshot = _chapter_snapshot(folder)
+    sec_snapshot = _sections_snapshot(sections_path)
+    snapshot = (files_snapshot, sec_snapshot)
+    cache_key = (folder_key, sections_key)
+
+    with _INDEX_CACHE_LOCK:
+        cached = _INDEX_CACHE.get(cache_key)
+        if cached is not None and cached[0] == snapshot:
+            return _clone_index(cached[1])
+
+    definitions = (
+        json.loads(sections_path.read_text(encoding="utf-8")).get(folder.name, [])
+        if sec_snapshot[0]
+        else []
+    )
+    numbers = [number for number, _ in chapters_meta]
     titles = {}
-    for number in numbers:
-        with (folder / f"chapter_{number:04d}.txt").open(encoding="utf-8-sig") as chapter:
-            lines = (line.strip() for _, line in zip(range(8), chapter))
-            first = next((line for line in lines if line and not re.fullmatch(r"บทที่\s*\d+", line)), "")
-        title = re.split(r":\s*|\s+[—–-]\s+", first)[-1].strip()
-        if (len(first) <= 200 and title != first
-                and re.search(rf"บทที่\s*{number}(?!\d)", first)):
-            titles[str(number)] = {"title": title, "line": first}
-    return {"book": folder.name, "chapters": numbers, "sections": group_chapters(numbers, definitions), "titles": titles}
+    for number, filename in chapters_meta:
+        parsed = _read_chapter_title(folder / filename, number)
+        if parsed is not None:
+            titles[str(number)] = parsed
+
+    result = {
+        "book": folder.name,
+        "chapters": numbers,
+        "sections": group_chapters(numbers, definitions),
+        "titles": titles,
+    }
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE[cache_key] = (snapshot, result)
+    return _clone_index(result)
 
 
 def build_reader_site(folder: Path, output: Path = Path("data/output/reader_site")) -> int:
