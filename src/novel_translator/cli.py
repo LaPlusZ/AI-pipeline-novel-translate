@@ -55,9 +55,10 @@ def scrape(start: int = 1, end: int = 1, output: Path = Path("data/input/shadow_
 @app.command()
 def translate(book_id: int = typer.Option(...), start: int = 1, end: int = 10, cloud_only: bool = False):
     settings, cloud, local = services(cloud_only)
-    completed, failed = translate_book(session_factory(settings.database_url), book_id, start, end, settings, cloud, local)
+    factory = session_factory(settings.database_url)
+    completed, failed = translate_book(factory, book_id, start, end, settings, cloud, local)
     typer.echo(f"Chunks completed: {completed}; failed: {failed}")
-    typer.echo(str(status_book(session_factory(settings.database_url), book_id)))
+    typer.echo(str(status_book(factory, book_id)))
 
 
 @app.command()
