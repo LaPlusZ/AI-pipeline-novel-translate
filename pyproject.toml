@@ -6,10 +6,21 @@ build-backend = "setuptools.build_meta"
 name = "novel-translator"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2,<3", "SQLAlchemy>=2,<3", "openai>=1,<4", "ollama>=0.4,<1", "EbookLib>=0.18,<1", "beautifulsoup4>=4,<5", "typer>=0.12,<1", "python-dotenv>=1,<2", "PyYAML>=6,<7"]
+dependencies = [
+    "pydantic>=2,<3",
+    "SQLAlchemy>=2,<3",
+    "openai>=1,<4",
+    "ollama>=0.4,<1",
+    "EbookLib>=0.18,<1",
+    "beautifulsoup4>=4,<5",
+    "typer>=0.12,<1",
+    "python-dotenv>=1,<2",
+    "PyYAML>=6,<7",
+]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]
+dev = ["ruff>=0.6,<1", "mypy>=1.11,<2", "types-PyYAML>=6,<7", "pytest>=8,<10"]
 
 [project.scripts]
 novel-translator = "novel_translator.cli:app"
@@ -23,3 +34,18 @@ novel_translator = ["static/*"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501", "E701", "E702", "E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["F401", "F841"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
