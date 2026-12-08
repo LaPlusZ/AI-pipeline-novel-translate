@@ -33,9 +33,33 @@ def translate_with_repairs(cloud, context, max_attempts, record_usage):
                 response = cloud.translate(request)
             finally:
                 record_usage(*getattr(cloud, "usage", (0, 0)))
-        except ValueError:
-            feedback = [{"paragraph_id": pid, "reason": "Response was not valid translation JSON. Return exactly the requested IDs in order with Thai text."}
-                        for pid, _ in pending]
+        except ValueError as exc:
+            partial = getattr(exc, "paragraphs", None)
+            if partial:
+                pending_map = dict(pending)
+                feedback = []
+                returned_ids = set()
+                for item in partial:
+                    pid = item.paragraph_id
+                    if pid not in pending_map or pid in returned_ids:
+                        continue
+                    returned_ids.add(pid)
+                    try:
+                        validate(TranslationResponse(paragraphs=[item]), [(pid, pending_map[pid])], terms,
+                                 context.get("paragraph_glossary"))
+                    except ValueError as item_exc:
+                        feedback.append({"paragraph_id": pid, "reason": str(item_exc)[:2000],
+                                         "previous_translation": item.text[:6000]})
+                    else:
+                        accepted[pid] = item
+                reason = str(exc)[:2000] or "Response was not valid translation JSON. Return exactly the requested IDs in order with Thai text."
+                for pid, _ in pending:
+                    if pid not in returned_ids:
+                        feedback.append({"paragraph_id": pid, "reason": reason})
+                pending = [(pid, source) for pid, source in pending if pid not in accepted]
+            else:
+                feedback = [{"paragraph_id": pid, "reason": "Response was not valid translation JSON. Return exactly the requested IDs in order with Thai text."}
+                            for pid, _ in pending]
         else:
             try:
                 validate_structure(response, pending)
