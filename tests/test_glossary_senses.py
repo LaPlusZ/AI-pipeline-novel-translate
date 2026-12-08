@@ -5,7 +5,9 @@ import json
 from threading import Thread
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from http_helper import local_urlopen
 
 import pytest
 from sqlalchemy import select
@@ -37,12 +39,12 @@ def test_scoped_glossary_api_and_shared_prompt_validation(tmp_path):
         url = f"http://127.0.0.1:{server.server_port}/api/memory"
         data = {"kind": "glossary", "original": "Rain", "thai": "เรน", "approved": True,
                 "use_when": "Rain is a person's name", "avoid_when": "weather, including sentence-initial Rain"}
-        with urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json"})):
+        with local_urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json"})):
             pass
-        with urlopen(url) as response:
+        with local_urlopen(url) as response:
             assert json.load(response)["glossary"][0]["use_when"] == data["use_when"]
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(url, json.dumps({**data, "use_when": ""}).encode(), {"Content-Type": "application/json"}))
+            local_urlopen(Request(url, json.dumps({**data, "use_when": ""}).encode(), {"Content-Type": "application/json"}))
         assert error.value.code == 400
     finally:
         server.shutdown()

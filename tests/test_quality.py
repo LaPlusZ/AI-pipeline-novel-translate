@@ -2,7 +2,8 @@ import json
 from types import SimpleNamespace
 from http.server import ThreadingHTTPServer
 from threading import Thread
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from http_helper import local_urlopen
 from urllib.error import HTTPError
 import pytest
 from sqlalchemy import select
@@ -50,12 +51,12 @@ def test_quality_evidence_ids_staleness_usage_and_local_api(tmp_path):
     try:
         url = f"http://127.0.0.1:{server.server_port}/api/review/1/check"
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json", "Origin": "https://evil.example"}))
+            local_urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json", "Origin": "https://evil.example"}))
         assert error.value.code == 403
-        with urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json"})) as response:
+        with local_urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json"})) as response:
             assert json.load(response)["findings"][0]["source_quote"] == "did not"
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(url, json.dumps({"paragraphs": [{"id": pid, "expected": "stale"}]}).encode(), {"Content-Type": "application/json"}))
+            local_urlopen(Request(url, json.dumps({"paragraphs": [{"id": pid, "expected": "stale"}]}).encode(), {"Content-Type": "application/json"}))
         assert error.value.code == 409
     finally:
         server.shutdown(); server.server_close(); thread.join()

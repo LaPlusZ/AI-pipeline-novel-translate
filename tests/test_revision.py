@@ -1,7 +1,8 @@
 import json
 from http.server import ThreadingHTTPServer
 from threading import Thread
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from http_helper import local_urlopen
 from urllib.error import HTTPError
 import pytest
 from types import SimpleNamespace
@@ -64,7 +65,7 @@ def test_suggestion_is_preview_only_and_save_keeps_history(tmp_path):
     try:
         base = f"http://127.0.0.1:{server.server_port}/api/review/1/{pid}"
         def post(url, body, **headers):
-            return urlopen(Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers}))
+            return local_urlopen(Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers}))
         with pytest.raises(HTTPError) as err:
             post(base + "/suggest", data, Origin="https://evil.example")
         assert err.value.code == 403

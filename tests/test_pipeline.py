@@ -6,7 +6,9 @@ from threading import Thread
 from time import sleep
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from http_helper import local_urlopen
 import pytest
 from ebooklib import epub
 from sqlalchemy import select
@@ -87,16 +89,16 @@ def test_reader_serves_exported_chapters_only(tmp_path):
     thread.start()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        with urlopen(base + "/api/chapters.json") as response:
+        with local_urlopen(base + "/api/chapters.json") as response:
             assert json.load(response) == {"book": tmp_path.name, "chapters": [2],
                                            "sections": [{"id": "unassigned", "title": "ยังไม่จัดบท", "chapters": [2]}],
                                            "titles": {}}
-        with urlopen(base + "/api/chapter/2.txt") as response:
+        with local_urlopen(base + "/api/chapter/2.txt") as response:
             assert response.read().decode("utf-8").replace("\r\n", "\n") == "บทที่ 2\n\nเนื้อหา"
-        with urlopen(base + "/") as response:
+        with local_urlopen(base + "/") as response:
             assert b"reader.js" in response.read()
         with pytest.raises(HTTPError) as error:
-            urlopen(base + "/api/chapter/3.txt")
+            local_urlopen(base + "/api/chapter/3.txt")
         assert error.value.code == 404
     finally:
         server.shutdown()
@@ -115,16 +117,16 @@ def test_review_saves_translation_without_changing_source_and_rejects_stale_edit
     thread.start()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        with urlopen(base + "/api/review/1") as response:
+        with local_urlopen(base + "/api/review/1") as response:
             paragraph = json.load(response)["paragraphs"][0]
         assert paragraph["source"] == "A quiet morning."
         assert paragraph["translation"] == "ไทย A quiet morning."
         url = base + f"/api/review/1/{paragraph['id']}"
         body = json.dumps({"text": "เช้าที่เงียบสงบ", "expected": paragraph["translation"]}).encode("utf-8")
         request = Request(url, body, {"Content-Type": "application/json"}, method="POST")
-        with urlopen(request) as response:
+        with local_urlopen(request) as response:
             assert json.load(response)["text"] == "เช้าที่เงียบสงบ"
-        with urlopen(url) as response:
+        with local_urlopen(url) as response:
             revisions = json.load(response)["revisions"]
         assert revisions[0]["previous"] == "ไทย A quiet morning."
         backup = backup_database(factory, tmp_path / "backups")
@@ -134,11 +136,11 @@ def test_review_saves_translation_without_changing_source_and_rejects_stale_edit
         restored = Request(url + "/restore", json.dumps({
             "revision_id": revisions[0]["id"], "expected": "เช้าที่เงียบสงบ"}).encode(),
             {"Content-Type": "application/json"}, method="POST")
-        with urlopen(restored) as response:
+        with local_urlopen(restored) as response:
             assert json.load(response)["text"] == "ไทย A quiet morning."
         with factory() as session:
             assert session.query(TranslationRevision).count() == 2
-        with urlopen(Request(url, json.dumps({"text": "เช้าที่เงียบสงบ", "expected": "ไทย A quiet morning."}).encode(),
+        with local_urlopen(Request(url, json.dumps({"text": "เช้าที่เงียบสงบ", "expected": "ไทย A quiet morning."}).encode(),
                              {"Content-Type": "application/json"}, method="POST")):
             pass
         with factory() as session:
@@ -146,17 +148,17 @@ def test_review_saves_translation_without_changing_source_and_rejects_stale_edit
         exported = export_book(factory, book_id, tmp_path / "out")
         assert "เช้าที่เงียบสงบ" in exported[0].read_text(encoding="utf-8")
         with pytest.raises(HTTPError) as error:
-            urlopen(request)
+            local_urlopen(request)
         assert error.value.code == 409
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(base + f"/api/review/2/{paragraph['id']}", body,
+            local_urlopen(Request(base + f"/api/review/2/{paragraph['id']}", body,
                             {"Content-Type": "application/json"}, method="POST"))
         assert error.value.code == 404
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(url, body, {"Content-Type": "application/json", "Origin": "https://evil.example"}, method="POST"))
+            local_urlopen(Request(url, body, {"Content-Type": "application/json", "Origin": "https://evil.example"}, method="POST"))
         assert error.value.code == 403
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(url, json.dumps({"text": "  ", "expected": "เช้าที่เงียบสงบ"}).encode(),
+            local_urlopen(Request(url, json.dumps({"text": "  ", "expected": "เช้าที่เงียบสงบ"}).encode(),
                             {"Content-Type": "application/json"}, method="POST"))
         assert error.value.code == 400
     finally:
@@ -181,14 +183,14 @@ def test_review_memory_preview_and_approved_names_apply_on_export(tmp_path):
         def post(path, payload):
             request = Request(base + path, json.dumps(payload).encode("utf-8"),
                               {"Content-Type": "application/json"}, method="POST")
-            with urlopen(request) as response:
+            with local_urlopen(request) as response:
                 return json.load(response)
         preview = post("/api/memory/preview", entry)
         assert preview["examples"][0]["after"] == "ไทย ซันนี่ spoke to Moon."
         assert post("/api/memory", entry) == {"saved": True}
         assert post("/api/memory", {"kind": "glossary", "original": "Moon", "thai": "จันทร์",
                                     "aliases": [], "approved": True}) == {"saved": True}
-        with urlopen(base + "/api/memory") as response:
+        with local_urlopen(base + "/api/memory") as response:
             saved = json.load(response)
         assert saved["characters"][0]["aliases"] == ["ซันนีย์"]
         assert saved["glossary"][0]["approved"] is True
@@ -216,14 +218,14 @@ def test_dashboard_starts_translation_and_reports_progress_without_live_provider
         base = f"http://127.0.0.1:{server.server_port}"
         payload = json.dumps({"start": 1, "end": 1, "cloud_only": True}).encode()
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(base + "/api/dashboard/start", json.dumps({"start": True, "end": 1,
+            local_urlopen(Request(base + "/api/dashboard/start", json.dumps({"start": True, "end": 1,
                 "cloud_only": True}).encode(), {"Content-Type": "application/json"}, method="POST"))
         assert error.value.code == 400
-        with urlopen(Request(base + "/api/dashboard/start", payload,
+        with local_urlopen(Request(base + "/api/dashboard/start", payload,
                              {"Content-Type": "application/json"}, method="POST")) as response:
             assert response.status == 202
         for _ in range(50):
-            with urlopen(base + "/api/dashboard") as response:
+            with local_urlopen(base + "/api/dashboard") as response:
                 state = json.load(response)
             if not state["running"]:
                 break
@@ -254,12 +256,12 @@ def test_dashboard_retry_resumes_failed_job(tmp_path):
     try:
         base = f"http://127.0.0.1:{server.server_port}"
         def post(path, payload):
-            with urlopen(Request(base + path, json.dumps(payload).encode(),
+            with local_urlopen(Request(base + path, json.dumps(payload).encode(),
                                  {"Content-Type": "application/json"}, method="POST")) as response:
                 assert response.status == 202
         def settled():
             for _ in range(100):
-                with urlopen(base + "/api/dashboard") as response:
+                with local_urlopen(base + "/api/dashboard") as response:
                     state = json.load(response)
                 if not state["running"]:
                     return state

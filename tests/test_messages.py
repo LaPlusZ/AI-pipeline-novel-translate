@@ -3,7 +3,9 @@ from http.server import ThreadingHTTPServer
 import json
 from threading import Thread
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from http_helper import local_urlopen
 
 import pytest
 from sqlalchemy import select
@@ -64,16 +66,16 @@ def test_messages_local_api_approval_and_zero_provider_calls_for_cached_chapter(
     thread.start()
     try:
         url = f"http://127.0.0.1:{server.server_port}/api/messages"
-        with urlopen(url) as response:
+        with local_urlopen(url) as response:
             assert json.load(response)["messages"][0]["variants"] == []
         body = json.dumps({"source": "[Trial begins.]", "thai": "[เริ่มบททดสอบ]", "approved": True, "version": 0}).encode()
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(url, body, {"Content-Type": "application/json", "Origin": "https://other.example"}))
+            local_urlopen(Request(url, body, {"Content-Type": "application/json", "Origin": "https://other.example"}))
         assert error.value.code == 403
-        with urlopen(Request(url, body, {"Content-Type": "application/json"})) as response:
+        with local_urlopen(Request(url, body, {"Content-Type": "application/json"})) as response:
             assert json.load(response)["version"] == 1
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(url, body, {"Content-Type": "application/json"}))
+            local_urlopen(Request(url, body, {"Content-Type": "application/json"}))
         assert error.value.code == 409
     finally:
         server.shutdown()

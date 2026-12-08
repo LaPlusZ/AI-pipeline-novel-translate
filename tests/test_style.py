@@ -3,7 +3,9 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from http_helper import local_urlopen
 
 import pytest
 
@@ -53,21 +55,21 @@ def test_style_api_requires_local_origin_and_roundtrips(tmp_path):
     thread.start()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        with urlopen(base + "/api/style") as response:
+        with local_urlopen(base + "/api/style") as response:
             data = json.load(response)
         data["guide"] = "บทสนทนาเป็นธรรมชาติ"
         body = json.dumps(data).encode()
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(base + "/api/style", body, {"Content-Type": "application/json", "Origin": "https://evil.example"}))
+            local_urlopen(Request(base + "/api/style", body, {"Content-Type": "application/json", "Origin": "https://evil.example"}))
         assert error.value.code == 403
-        with urlopen(Request(base + "/api/style", body, {"Content-Type": "application/json"})) as response:
+        with local_urlopen(Request(base + "/api/style", body, {"Content-Type": "application/json"})) as response:
             assert json.load(response)["version"] == 1
-        with urlopen(base + "/api/style") as response:
+        with local_urlopen(base + "/api/style") as response:
             assert json.load(response)["guide"] == data["guide"]
-        with urlopen(base + "/style.js") as response:
+        with local_urlopen(base + "/style.js") as response:
             assert response.status == 200
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(base + "/api/style", body, {"Content-Type": "application/json"}))
+            local_urlopen(Request(base + "/api/style", body, {"Content-Type": "application/json"}))
         assert error.value.code == 409
     finally:
         server.shutdown()

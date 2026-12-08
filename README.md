@@ -37,7 +37,8 @@ novel-translator import data/input/sample.txt
 novel-translator status --book-id 1
 novel-translator translate --book-id 1 --start 1 --end 2 --cloud-only
 novel-translator export --book-id 1 --combined
-pytest -q
+.\.venv\Scripts\python.exe -m pytest -q --basetemp .pytest_tmp
+node --test tests/reader_worker.test.mjs tests/scene_js.test.mjs tests/reader_js_p1.test.mjs
 ```
 
 Import an EPUB by replacing the input path. The `import` command prints the book ID. For Ollama enrichment, omit `--cloud-only`. Run `novel-translator resume --book-id 1` after a failed translation. If the failed job used cloud-only mode, pass `--cloud-only` to resume as well. `export --allow-incomplete` skips unfinished chapters.
@@ -174,7 +175,9 @@ undo completed translations; rerunning the chapter range retries missing summari
 60,000 source characters skip cloud summarization with a warning. Token usage is recorded, including
 summary responses that fail validation. No schema change is required.
 
-`init` creates SQLite tables. Import stores ordered chapters, paragraphs, stable paragraph IDs, hashes, and chunks. Chunking targets 1,000 estimated tokens and caps at 1,200, splitting only between paragraphs. A paragraph above the cap raises an explicit error. The fallback count is roughly one token per four characters; tune `config/settings.yaml` for a model's tokenizer if needed. Optional nearby paragraphs are reference-only. Context includes approved glossary terms, relevant character profiles, and summaries from earlier chapters only. Ollama suggestions are unapproved by default; approve entries in SQLite or a future review interface before they become mandatory.
+`init` creates SQLite tables. Import stores ordered chapters, paragraphs, stable paragraph IDs, hashes, and chunks. Chunking targets 1,000 estimated tokens and caps at 1,200, splitting only between paragraphs. A paragraph above the cap raises an explicit error. The fallback count is roughly one token per four characters; tune `config/settings.yaml` for a model's tokenizer if needed. Optional nearby paragraphs are reference-only. Context includes approved glossary terms, relevant character profiles, and summaries from earlier chapters only. Ollama and cloud-discovery suggestions are unapproved by default; approve entries in the local review editor's **ชื่อตัวละครและศัพท์เฉพาะ** panel (or via `name-approve`) before they become mandatory.
+
+SQLite WAL and index upgrade/rollback: back up the SQLite database before upgrading. Opening a file-based database enables SQLite WAL journal mode (`PRAGMA journal_mode=WAL`, `PRAGMA synchronous=NORMAL`, `PRAGMA busy_timeout=30000`), records schema progress via `PRAGMA user_version`, and creates additive tables and secondary lookup indexes (`ix_chunks_status`, `ix_translation_revisions_paragraph_id`, `ix_chapter_summaries_book_id_chapter_number`, `ix_translation_jobs_book_id_status`, `ix_llm_usage_book_id`) automatically via `CREATE INDEX IF NOT EXISTS` without altering existing columns or rows. To roll back to an earlier version, stop running CLI/editor/dashboard processes cleanly (optionally run `PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;` if switching to tooling that expects rollback-journal mode) and run the previous code; older versions safely ignore additive tables, `user_version`, and secondary indexes.
 
 The cloud response must be JSON with `paragraphs: [{paragraph_id, text}]`. The validator checks IDs, order, nonempty translations, and approved terms. Each completed chunk's translations commit in one transaction; usage is recorded per attempt independently. `running` and `failed` chunks are retried on resume; completed chunks are skipped. Reimport of an unchanged path is idempotent, while changed source bytes raise an error. A crash after the provider bills but before SQLite commits can cause a second billed request.
 
@@ -331,7 +334,7 @@ To host it without leaving your computer on, first identify your Cloudflare proj
 If the project has an **Access** tab beside **Settings** and Settings says **Delete Worker**, use this route:
 
 1. Create a reusable **Allow** policy under **Zero Trust → Access controls → Policies** with **Include → Emails** containing only your email and your friends' exact email addresses. Add [One-time PIN login](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) under **Zero Trust → Integrations → Identity providers**.
-2. In the Worker, choose **Access → Protect this Worker behind Access → All traffic** and select that policy. If the login page still offers only **Cloudflare** and says sign-in is restricted to account members, the restriction comes from the Cloudflare identity provider, not necessarily from a policy. Go to **Zero Trust → Access controls → Applications**, open this Worker's Access application, and add **One-time PIN** to its login methods. Keep the exact-email Allow policy attached. Only remove a separate account-member policy if one is actually listed on the application. [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) protects production and preview URLs together. Verify an unlisted email cannot open the placeholder.
+2. In the Worker, choose **Access → Protect this Worker behind Access → All traffic** and select that policy. If the login page still offers only **Cloudflare** and says sign-in is restricted to account members, the restriction comes from the Cloudflare identity provider, not necessarily from a policy. Go to **Zero Trust → Access controls → Applications**, open this Worker's Access application, and add **One-time PIN** to its login methods. Keep the exact-email Allow policy attached. Only remove a separate account-member policy if one is actually listed on the application. [Worker-level Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) protects production and preview URLs together. Verify an unlisted email cannot open the protected Worker.
 3. On the Worker's **Overview** page, click **New deployment** at the top right. Upload the `data/output/reader_site/` folder as the new static assets and deploy it. The protected production link is the `*.workers.dev` address shown on Overview. Rebuild and use **New deployment** again after an export.
 
 After confirming **All traffic** is protected by the exact-email Access policy, future updates can run as one command:
@@ -360,7 +363,7 @@ The command runs all sorted additive SQL migrations under `cloudflare/migrations
 
 If you created a Pages project, follow [Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) instead:
 
-1. Create a Pages project by dragging in `data/output/reader_placeholder/`, which contains only a harmless placeholder page. Do not upload `reader_site/` yet.
+1. Create a Pages project by uploading a temporary folder containing only a harmless placeholder `index.html` page (kept separate from `reader_site/`). Do not upload `reader_site/` yet.
 2. In the Pages project, open **Settings → General → Enable access policy**. Cloudflare initially protects preview URLs only. Follow [Cloudflare's steps to protect the production `*.pages.dev` hostname too](https://developers.cloudflare.com/pages/platform/known-issues/#enable-access-on-your-pagesdev-domain): manage that Access application, remove `*` from its Public hostname Subdomain, then enable the preview policy again. Confirm both production and preview hostnames have policies.
 3. In **Zero Trust → Access controls → Applications**, configure an **Allow** policy for each hostname using only the specific friends' email addresses, plus your own. Use [One-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/) so they can sign in with a code emailed to them. Do not use an unrestricted email domain or a Bypass policy.
 4. Test the production URL and a preview URL in a private browser window with an unlisted email. Both must be denied before you upload any chapters.
@@ -376,6 +379,6 @@ Cloudflare's default Pages access switch alone does **not** protect the producti
 - A source paragraph above `max_tokens`: split it manually at a meaningful boundary and reimport under a new path.
 - Schema changes currently require a manual migration or a fresh database. This MVP does not include a migration framework.
 - The context estimate is approximate; long target chunks can exceed a provider's actual token budget.
-- Model-based semantic and literary review, EPUB export, parallel workers, vector search, and a review UI are future work.
+- EPUB export, parallel translation workers, and vector search are future work. (A local review UI with paragraph revision suggestions, quality checks, and whole-scene literary review is included via `review`.)
 
 Tests use original sample text and fake clients. No credentials, local model, or internet are needed for tests. Live cloud and Ollama calls have not been verified by the offline suite.

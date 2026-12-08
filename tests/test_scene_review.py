@@ -4,7 +4,9 @@ import json
 from threading import Thread
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from http_helper import local_urlopen
 
 import pytest
 from sqlalchemy import select
@@ -72,16 +74,16 @@ def test_scene_two_pass_preview_and_local_api_save_history(tmp_path):
     thread.start()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        with urlopen(base + "/api/review/1") as response:
+        with local_urlopen(base + "/api/review/1") as response:
             chapter = json.load(response)
         assert [scene["paragraph_ids"] for scene in chapter["scenes"]] == [[p.id for p in paragraphs[:2]], [paragraphs[3].id]]
-        with urlopen(base + "/scene.js") as response:
+        with local_urlopen(base + "/scene.js") as response:
             assert b"setSceneChapter" in response.read()
         url = base + "/api/review/1/scene-check"
         with pytest.raises(HTTPError) as error:
-            urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json", "Origin": "https://other.example"}))
+            local_urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json", "Origin": "https://other.example"}))
         assert error.value.code == 403
-        with urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json"})) as response:
+        with local_urlopen(Request(url, json.dumps(data).encode(), {"Content-Type": "application/json"})) as response:
             result = json.load(response)
         assert result["checked"] == 2
         assert (result["input_tokens"], result["output_tokens"]) == (40, 60)
@@ -90,7 +92,7 @@ def test_scene_two_pass_preview_and_local_api_save_history(tmp_path):
         with factory() as session:
             assert session.get(TranslationRow, paragraphs[1].id).text == suggestion["expected"]
             assert list(session.scalars(select(TranslationRevision))) == []
-        with urlopen(Request(base + f"/api/review/1/{paragraphs[1].id}",
+        with local_urlopen(Request(base + f"/api/review/1/{paragraphs[1].id}",
                 json.dumps({"expected": suggestion["expected"], "text": suggestion["text"]}).encode(),
                 {"Content-Type": "application/json"})):
             pass
