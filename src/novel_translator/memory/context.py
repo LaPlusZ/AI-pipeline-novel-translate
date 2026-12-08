@@ -1,13 +1,17 @@
 import json
 import re
-from sqlalchemy import select, or_, and_
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 from novel_translator.db.models import ApprovedMessage, Chapter, Paragraph, TranslationRow, ChapterSummary, Character, Glossary, GlossaryRule
 from novel_translator.memory.style import get_style
 from novel_translator.memory.voice import read_voice
-from novel_translator.ingestion.chunker import is_scene_break
+from novel_translator.ingestion.chunker import estimate_tokens, is_scene_break
 from novel_translator.memory.glossary import contains_term
 from novel_translator.memory.messages import is_system_message
+
+
+_WHITESPACE_TRIM_CHARS = " \t\r\n\v\f\u00a0\u3000"
+_SCENE_BREAK_TRIM_CHARS = _WHITESPACE_TRIM_CHARS + "*_-"
 
 
 def build_context(session: Session, book_id: int, chapter_number: int, targets: list[tuple[str, str]],
@@ -42,7 +46,8 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
     scoped = {rule["term"].casefold() for rule in conditional}
     glossary = [(term, thai) for term, thai in glossary if term.casefold() not in scoped]
     summaries = list(session.scalars(select(ChapterSummary).where(ChapterSummary.book_id == book_id, ChapterSummary.chapter_number < chapter_number).order_by(ChapterSummary.chapter_number.desc()).limit(4)))
-    context = dict(glossary=glossary, mandatory_glossary=mandatory_glossary, characters=characters, previous_summary=summaries[0].summary if summaries and summaries[0].chapter_number == chapter_number - 1 else "", rolling_summary=" ".join(s.summary for s in reversed(summaries)), reference_before=before, reference_after=after, targets=targets)
+    rolling_summaries = [s.summary for s in reversed(summaries) if s.summary]
+    context = dict(glossary=glossary, mandatory_glossary=mandatory_glossary, characters=characters, previous_summary=summaries[0].summary if summaries and summaries[0].chapter_number == chapter_number - 1 else "", rolling_summary=" ".join(rolling_summaries), reference_before=before, reference_after=after, targets=targets)
     if conditional:
         context["conditional_glossary"] = conditional
     messages = {row.source: row.thai for row in session.scalars(select(ApprovedMessage).where(
@@ -51,11 +56,21 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
               if is_system_message(text) and text.strip() in messages}
     if reused:
         context["approved_messages"] = reused
-    first = session.scalar(select(Paragraph).where(Paragraph.stable_id == targets[0][0])) if targets else None
+    first = session.execute(select(Paragraph.chapter_id, Paragraph.number).where(Paragraph.stable_id == targets[0][0])).first() if targets else None
     if first:
-        earlier = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == first.chapter_id,
-            Paragraph.number < first.number).order_by(Paragraph.number)))
-        boundary = max((p.number for p in earlier if is_scene_break(p.text)), default=0)
+        boundary = 0
+        candidates = session.execute(
+            select(Paragraph.number, Paragraph.text).where(
+                Paragraph.chapter_id == first.chapter_id,
+                Paragraph.number < first.number,
+                func.trim(Paragraph.text, _SCENE_BREAK_TRIM_CHARS) == "",
+                func.length(func.trim(Paragraph.text, _WHITESPACE_TRIM_CHARS)) >= 3,
+            ).order_by(Paragraph.number.desc())
+        )
+        for number, text in candidates:
+            if is_scene_break(text):
+                boundary = number
+                break
         previous = session.execute(select(Paragraph.text, TranslationRow.text).join(Chapter)
             .join(TranslationRow, TranslationRow.paragraph_id == Paragraph.id).where(Chapter.book_id == book_id,
                 or_(Chapter.number < chapter_number, and_(Chapter.number == chapter_number,
@@ -67,13 +82,20 @@ def build_context(session: Session, book_id: int, chapter_number: int, targets: 
     if style["guide"] or style["examples"]:
         context["style"] = style
     # Trim reference material first; targets and approved style are never truncated.
-    while len(json.dumps(context, ensure_ascii=False)) // 4 > budget and (context["reference_before"] or context["reference_after"] or context["rolling_summary"] or context.get("previous_translations") or context["previous_summary"]):
+    while estimate_tokens(json.dumps(context, ensure_ascii=False)) > budget and (
+        context["reference_before"]
+        or context["reference_after"]
+        or rolling_summaries
+        or context.get("previous_translations")
+        or context["previous_summary"]
+    ):
         if context["reference_after"]:
             context["reference_after"].pop()
         elif context["reference_before"]:
             context["reference_before"].pop(0)
-        elif context["rolling_summary"]:
-            context["rolling_summary"] = context["rolling_summary"][:len(context["rolling_summary"]) // 2]
+        elif rolling_summaries:
+            rolling_summaries.pop(0)
+            context["rolling_summary"] = " ".join(rolling_summaries)
         elif context.get("previous_translations"):
             context["previous_translations"].pop(0)
         else:

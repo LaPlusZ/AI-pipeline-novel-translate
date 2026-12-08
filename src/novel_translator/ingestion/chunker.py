@@ -23,9 +23,16 @@ def split_scenes(items: Sequence[tuple[str, str]]) -> list[list[tuple[str, str]]
     return groups
 
 
+_THAI_CHAR_RE = re.compile(r"[\u0e00-\u0e7f]")
+
+
 def estimate_tokens(text: str) -> int:
-    """Fallback estimate; replace with a model tokenizer for strict budgets."""
-    return max(1, (len(text) + 3) // 4)
+    """Fallback estimate counting Thai characters (~1 token each) and non-Thai text (~1 token per 4 chars)."""
+    if not text:
+        return 0
+    thai = len(_THAI_CHAR_RE.findall(text))
+    other = len(text) - thai
+    return max(1, thai + (other + 3) // 4)
 
 
 def chunk_paragraphs(items: Sequence[tuple[str, str]], target: int = 1000, maximum: int = 1200,
