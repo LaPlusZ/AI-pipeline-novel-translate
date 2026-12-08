@@ -11,6 +11,8 @@ let syncAvailable = false;
 let syncPending = [];
 let syncFlushing = false;
 let remotePosition = null;
+let lastSyncTimestamp = 0;
+const BOOTSTRAP_CHUNK = 500;
 const openGroups = new Map();
 
 function saved(key, fallback) {
@@ -20,10 +22,19 @@ function remember(key, value) {
   try { localStorage.setItem(key, String(value)); } catch { /* private mode */ }
 }
 function storageKey(part) { return `novel-reader:${book}:${part}`; }
+function nextTimestamp() {
+  lastSyncTimestamp = Math.max(Date.now(), lastSyncTimestamp + 1);
+  remember(storageKey("updated-at"), lastSyncTimestamp);
+  return lastSyncTimestamp;
+}
 async function syncRequest(method, data) {
   const response = await fetch(`/api/sync${method === "GET" ? `?book=${encodeURIComponent(book)}` : ""}`,
     method === "GET" ? undefined : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ book, ...data }) });
-  if (!response.ok) throw new Error(`sync ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(`sync ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   return response.json();
 }
 async function flushSync() {
@@ -31,7 +42,16 @@ async function flushSync() {
   syncFlushing = true;
   try {
     while (syncPending.length) {
-      await syncRequest("POST", syncPending[0]);
+      try {
+        await syncRequest("POST", syncPending[0]);
+      } catch (error) {
+        if (error?.status === 400 || error?.status === 413) {
+          syncPending.shift();
+          remember(storageKey("sync-pending"), JSON.stringify(syncPending));
+          continue;
+        }
+        throw error;
+      }
       syncPending.shift();
       remember(storageKey("sync-pending"), JSON.stringify(syncPending));
     }
@@ -42,9 +62,12 @@ async function flushSync() {
 }
 function queueSync(data) {
   if (!syncAvailable) return;
-  if (data.type === "position") syncPending = syncPending.filter((item, index) =>
+  const payload = data.type === "position"
+    ? { ...data, updated_at: data.updated_at ?? nextTimestamp() }
+    : data;
+  if (payload.type === "position") syncPending = syncPending.filter((item, index) =>
     (syncFlushing && index === 0) || item.type !== "position");
-  syncPending.push(data);
+  syncPending.push(payload);
   remember(storageKey("sync-pending"), JSON.stringify(syncPending));
   flushSync();
 }
@@ -54,6 +77,8 @@ async function initializeSync() {
   catch { return; }
   syncAvailable = true;
   setInterval(flushSync, 10000);
+  const remoteUpdatedAt = Number(remote.updated_at) || 0;
+  lastSyncTimestamp = Math.max(Number(saved(storageKey("updated-at"), 0)) || 0, remoteUpdatedAt);
   try {
     const pending = JSON.parse(saved(storageKey("sync-pending"), "[]"));
     syncPending = Array.isArray(pending) ? pending.filter((item) => item && ["position", "read"].includes(item.type)) : [];
@@ -62,15 +87,31 @@ async function initializeSync() {
     const previous = Number(saved(storageKey("chapter"), 0));
     const chapter = chapters.includes(previous) ? previous : chapters[0];
     if (chapter) {
+      const allRead = [...readChapters];
+      const scroll = Number(saved(storageKey(`scroll:${chapter}`), 0)) || 0;
+      const updatedAt = nextTimestamp();
       try {
-        await syncRequest("POST", { type: "bootstrap", chapter,
-          scroll: Number(saved(storageKey(`scroll:${chapter}`), 0)) || 0, read: [...readChapters] });
+        for (let offset = 0; offset < Math.max(allRead.length, 1); offset += BOOTSTRAP_CHUNK) {
+          await syncRequest("POST", {
+            type: "bootstrap",
+            chapter,
+            scroll,
+            updated_at: updatedAt,
+            read: allRead.slice(offset, offset + BOOTSTRAP_CHUNK)
+          });
+        }
       } catch { $("syncStatus").textContent = "รอซิงก์เมื่อเชื่อมต่อได้"; return; }
     }
+  } else if (syncPending.length) {
+    syncPending = syncPending.filter((item) =>
+      item.type !== "position" || (Number(item.updated_at) || 0) >= remoteUpdatedAt);
+    remember(storageKey("sync-pending"), JSON.stringify(syncPending));
   }
   await flushSync();
   if (syncPending.length) return;
   try { remote = await syncRequest("GET"); } catch { return; }
+  lastSyncTimestamp = Math.max(lastSyncTimestamp, Number(remote.updated_at) || 0);
+  remember(storageKey("updated-at"), lastSyncTimestamp);
   readChapters = new Set(remote.read.filter((number) => chapters.includes(number)));
   remember(storageKey("read"), JSON.stringify([...readChapters]));
   if (chapters.includes(remote.chapter)) {

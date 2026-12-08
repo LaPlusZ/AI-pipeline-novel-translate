@@ -177,9 +177,11 @@ def deploy_reader(book_id: int = typer.Option(...), worker: str = typer.Option(.
             "assets": {"directory": str(site.resolve()), "binding": "ASSETS", "run_worker_first": ["/api/sync"]},
             "d1_databases": [{"binding": "PROGRESS", "database_name": sync_database_name,
                               "database_id": sync_database_id}]}, indent=2), encoding="utf-8")
+        migrations = (output / "reader-sync-migrations.sql").resolve()
+        migrations.write_text("\n\n".join(path.read_text(encoding="utf-8")
+            for path in sorted(Path("cloudflare/migrations").glob("*.sql"))), encoding="utf-8")
         subprocess.run([*wrangler, "d1", "execute", sync_database_name, "--remote", "--file",
-                        str(Path("cloudflare/migrations/0001_reader_progress.sql").resolve()),
-                        "--config", str(config)], check=True)
+                        str(migrations), "--config", str(config)], check=True)
         subprocess.run([*wrangler, "deploy", "--config", str(config), "--no-autoconfig"], check=True)
     else:
         subprocess.run([*wrangler, "deploy", "--name", worker, "--assets", str(site.resolve()),

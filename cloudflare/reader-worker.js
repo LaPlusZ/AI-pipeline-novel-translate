@@ -17,11 +17,15 @@ export default {
       const state = await env.PROGRESS.prepare(
         "SELECT chapter, scroll FROM reader_state WHERE email = ? AND book = ?"
       ).bind(email, book).first();
+      const meta = await env.PROGRESS.prepare(
+        "SELECT updated_at FROM reader_state_meta WHERE email = ? AND book = ?"
+      ).bind(email, book).first();
       const rows = await env.PROGRESS.prepare(
         "SELECT chapter FROM reader_read WHERE email = ? AND book = ? AND is_read = 1"
       ).bind(email, book).all();
       return json({ initialized: Boolean(state), chapter: state?.chapter ?? null,
-        scroll: state?.scroll ?? 0, read: rows.results.map((row) => row.chapter) });
+        scroll: state?.scroll ?? 0, updated_at: meta?.updated_at ?? 0,
+        read: rows.results.map((row) => row.chapter) });
     }
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
     const origin = request.headers.get("Origin");
@@ -37,28 +41,51 @@ export default {
       data = JSON.parse(body);
     } catch { return json({ error: "Invalid JSON" }, 400); }
     const validChapter = (value) => Number.isSafeInteger(value) && value > 0 && value <= 1000000;
+    const validUpdatedAt = (value) => value === undefined || (Number.isSafeInteger(value) && value >= 0);
     if (!data || typeof data.book !== "string" || !data.book || data.book.length > 255) {
       return json({ error: "Invalid book" }, 400);
     }
     if (data.type === "position" && validChapter(data.chapter) && Number.isSafeInteger(data.scroll)
-        && data.scroll >= 0 && data.scroll <= 10000000) {
-      await env.PROGRESS.prepare("INSERT INTO reader_state (email, book, chapter, scroll) VALUES (?, ?, ?, ?) " +
-        "ON CONFLICT(email, book) DO UPDATE SET chapter = excluded.chapter, scroll = excluded.scroll")
-        .bind(email, data.book, data.chapter, data.scroll).run();
+        && data.scroll >= 0 && data.scroll <= 10000000 && validUpdatedAt(data.updated_at)) {
+      const updatedAt = data.updated_at ?? Date.now();
+      const meta = await env.PROGRESS.prepare(
+        "SELECT updated_at FROM reader_state_meta WHERE email = ? AND book = ?"
+      ).bind(email, data.book).first();
+      const currentUpdatedAt = meta?.updated_at ?? 0;
+      if (updatedAt < currentUpdatedAt) {
+        return json({ saved: false, stale: true, updated_at: currentUpdatedAt });
+      }
+      await env.PROGRESS.batch([
+        env.PROGRESS.prepare(
+          "INSERT INTO reader_state (email, book, chapter, scroll) VALUES (?, ?, ?, ?) " +
+          "ON CONFLICT(email, book) DO UPDATE SET chapter = excluded.chapter, scroll = excluded.scroll " +
+          "WHERE ? >= COALESCE((SELECT updated_at FROM reader_state_meta WHERE email = ? AND book = ?), 0)"
+        ).bind(email, data.book, data.chapter, data.scroll, updatedAt, email, data.book),
+        env.PROGRESS.prepare(
+          "INSERT INTO reader_state_meta (email, book, updated_at) VALUES (?, ?, ?) " +
+          "ON CONFLICT(email, book) DO UPDATE SET updated_at = excluded.updated_at " +
+          "WHERE excluded.updated_at >= reader_state_meta.updated_at"
+        ).bind(email, data.book, updatedAt)
+      ]);
+      return json({ saved: true, updated_at: updatedAt });
     } else if (data.type === "read" && validChapter(data.chapter) && typeof data.read === "boolean") {
       await env.PROGRESS.prepare("INSERT INTO reader_read (email, book, chapter, is_read) VALUES (?, ?, ?, ?) " +
         "ON CONFLICT(email, book, chapter) DO UPDATE SET is_read = excluded.is_read")
         .bind(email, data.book, data.chapter, Number(data.read)).run();
     } else if (data.type === "bootstrap" && validChapter(data.chapter) && Number.isSafeInteger(data.scroll)
-        && data.scroll >= 0 && data.scroll <= 10000000 && Array.isArray(data.read)
-        && data.read.length <= 1000 && data.read.every(validChapter)) {
+        && data.scroll >= 0 && data.scroll <= 10000000 && validUpdatedAt(data.updated_at)
+        && Array.isArray(data.read) && data.read.length <= 1000 && data.read.every(validChapter)) {
+      const updatedAt = data.updated_at ?? Date.now();
       await env.PROGRESS.batch([
         env.PROGRESS.prepare("INSERT OR IGNORE INTO reader_state (email, book, chapter, scroll) VALUES (?, ?, ?, ?)")
           .bind(email, data.book, data.chapter, data.scroll),
+        env.PROGRESS.prepare("INSERT OR IGNORE INTO reader_state_meta (email, book, updated_at) VALUES (?, ?, ?)")
+          .bind(email, data.book, updatedAt),
         ...data.read.map((chapter) => env.PROGRESS.prepare(
           "INSERT OR IGNORE INTO reader_read (email, book, chapter, is_read) VALUES (?, ?, ?, 1)"
         ).bind(email, data.book, chapter))
       ]);
+      return json({ saved: true, updated_at: updatedAt });
     } else return json({ error: "Invalid progress" }, 400);
     return json({ saved: true });
   }
