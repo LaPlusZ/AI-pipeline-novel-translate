@@ -27,21 +27,43 @@ def _entry_error(entry, sources):
     return ""
 
 
-def discover_chapter(factory, chapter, paragraphs, client, max_attempts=3):
+def _parse_aliases(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [alias.strip() for alias in parsed if isinstance(alias, str) and alias.strip()]
+
+
+def discover_chapter(factory, chapter, paragraphs, client, max_attempts=3, max_tokens=3000):
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
+    token_cap = max(3000, max_tokens or 3000)
     items = [(p.stable_id, p.text) for p in paragraphs]
     fingerprint = hashlib.sha256(json.dumps(items, ensure_ascii=False).encode("utf-8")).hexdigest()
     with factory() as session:
         scan = session.get(EntityScan, chapter.id)
         if scan and scan.source_hash == fingerprint and scan.version == "1":
             return 0, True
-        known = [{"original": c.name, "thai": c.thai_name} for c in session.scalars(
-            select(Character).where(Character.book_id == chapter.book_id, Character.source_chapter <= chapter.number))]
-        known += [{"original": g.term, "thai": g.thai} for g in session.scalars(
-            select(Glossary).where(Glossary.book_id == chapter.book_id, Glossary.source_chapter <= chapter.number))]
+        known = []
+        seen_known = set()
+        for c in session.scalars(select(Character).where(Character.book_id == chapter.book_id)):
+            for original in [c.name, *_parse_aliases(c.aliases)]:
+                key = original.casefold()
+                if key and key not in seen_known:
+                    seen_known.add(key)
+                    known.append({"original": original, "thai": c.thai_name})
+        for g in session.scalars(select(Glossary).where(Glossary.book_id == chapter.book_id)):
+            key = g.term.casefold()
+            if key and key not in seen_known:
+                seen_known.add(key)
+                known.append({"original": g.term, "thai": g.thai})
     candidates = []
-    for group in chunk_paragraphs(items, 2500, 3000):
+    for group in chunk_paragraphs(items, 2500, token_cap):
         if is_scene_break(group[0][1]):
             continue
         source = "\n\n".join(text for _, text in group)
@@ -89,7 +111,11 @@ def discover_chapter(factory, chapter, paragraphs, client, max_attempts=3):
             scan = session.get(EntityScan, chapter.id)
             if scan and scan.source_hash == fingerprint and scan.version == "1":
                 return 0, True
-            characters = {name.casefold() for name in session.scalars(select(Character.name).where(Character.book_id == chapter.book_id))}
+            characters = set()
+            for char in session.scalars(select(Character).where(Character.book_id == chapter.book_id)):
+                characters.add(char.name.casefold())
+                for alias in _parse_aliases(char.aliases):
+                    characters.add(alias.casefold())
             glossary = {term.casefold() for term in session.scalars(select(Glossary.term).where(Glossary.book_id == chapter.book_id))}
             for kind, original, thai in candidates:
                 existing = characters if kind == "character" else glossary
@@ -117,7 +143,7 @@ def discover_chapter(factory, chapter, paragraphs, client, max_attempts=3):
     return added, False
 
 
-def discover_book(factory, book_id, start, end, client, max_attempts=3):
+def discover_book(factory, book_id, start, end, client, max_attempts=3, max_tokens=3000):
     if start < 1 or end < start:
         raise ValueError("Invalid chapter range")
     with factory() as session:
@@ -131,7 +157,7 @@ def discover_book(factory, book_id, start, end, client, max_attempts=3):
     for chapter in chapters:
         with factory() as session:
             paragraphs = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == chapter.id).order_by(Paragraph.number)))
-        count, cached = discover_chapter(factory, chapter, paragraphs, client, max_attempts)
+        count, cached = discover_chapter(factory, chapter, paragraphs, client, max_attempts, max_tokens=max_tokens)
         added += count
         skipped += cached
     return added, skipped

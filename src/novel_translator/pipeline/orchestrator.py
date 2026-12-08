@@ -6,12 +6,14 @@ from threading import Event
 from typing import Protocol
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from novel_translator.config import Settings
-from novel_translator.db.models import Book, Chapter, ChapterSummary, Character, Chunk, Glossary, LLMUsage, Paragraph, TranslationJob, TranslationRow
+from novel_translator.db.models import Book, Chapter, ChapterSummary, Character, Chunk, EntityScan, Glossary, LLMUsage, Paragraph, TranslationJob, TranslationRow
 from novel_translator.ingestion.chunker import chunk_paragraphs, is_scene_break, split_scenes
 from novel_translator.ingestion.parsers import parse_input
+from novel_translator.llm.clients import EXTRACT_MAX_CHARS, _split_text_by_chars
 from novel_translator.memory.context import build_context
 from novel_translator.pipeline.repair import translate_with_repairs
 from novel_translator.pipeline.validator import validate
@@ -112,13 +114,86 @@ def import_book(factory: sessionmaker[Session], path: Path, settings: Settings) 
 
 
 def _suggest(session: Session, book_id: int, chapter_no: int, entities: EntityResponse) -> None:
+    existing_glossary = {
+        term.casefold() for term in session.scalars(select(Glossary.term).where(Glossary.book_id == book_id))
+    }
+    existing_characters = set()
+    for char in session.scalars(select(Character).where(Character.book_id == book_id)):
+        existing_characters.add(char.name.casefold())
+        try:
+            aliases = json.loads(char.aliases or "[]")
+        except ValueError:
+            aliases = []
+        if isinstance(aliases, list):
+            for alias in aliases:
+                if isinstance(alias, str) and alias.strip():
+                    existing_characters.add(alias.strip().casefold())
     for item in entities.glossary:
-        if not session.scalar(select(Glossary).where(Glossary.book_id == book_id, Glossary.term == item.term)):
-            session.add(Glossary(book_id=book_id, term=item.term, thai=item.thai, approved=False, source_chapter=chapter_no))
+        term = item.term.strip()
+        if term and term.casefold() not in existing_glossary:
+            session.add(Glossary(book_id=book_id, term=term, thai=item.thai, approved=False, source_chapter=chapter_no))
+            existing_glossary.add(term.casefold())
     for item in entities.characters:
-        if not session.scalar(select(Character).where(Character.book_id == book_id, Character.name == item.name)):
-            session.add(Character(book_id=book_id, name=item.name, thai_name=item.thai_name, aliases=json.dumps(item.aliases),
+        name = item.name.strip()
+        if name and name.casefold() not in existing_characters:
+            session.add(Character(book_id=book_id, name=name, thai_name=item.thai_name, aliases=json.dumps(item.aliases),
                                   speech_notes=item.speech_notes, approved=False, source_chapter=chapter_no))
+            existing_characters.add(name.casefold())
+
+
+def _extract_chapter_local(
+    factory: sessionmaker[Session],
+    book_id: int,
+    chapter: Chapter,
+    paras: list[Paragraph],
+    local: Local,
+    settings: Settings,
+    cancel_event: Event | None,
+) -> bool:
+    items = [(p.stable_id, p.text) for p in paras]
+    fingerprint = hashlib.sha256(json.dumps(items, ensure_ascii=False).encode("utf-8")).hexdigest()
+    with factory() as session:
+        scan = session.get(EntityScan, chapter.id)
+        if scan and scan.source_hash == fingerprint and scan.version in ("1", "local-1"):
+            return True
+    batches = _split_text_by_chars("\n\n".join(p.text for p in paras), EXTRACT_MAX_CHARS) if paras else []
+    collected: list[EntityResponse] = []
+    model_name = getattr(local, "model", "") or settings.ollama_model
+    for batch in batches:
+        _check_cancelled(cancel_event)
+        try:
+            entities = local.extract(batch)
+        finally:
+            usage = getattr(local, "usage", None)
+            if isinstance(usage, tuple) and len(usage) == 2:
+                inputs, outputs = usage
+            else:
+                inputs, outputs = (0, 0)
+            with factory.begin() as usage_session:
+                usage_session.add(LLMUsage(
+                    chunk_id=None, book_id=book_id, provider="local", model=model_name,
+                    input_tokens=inputs, output_tokens=outputs,
+                ))
+        collected.append(entities)
+    try:
+        with factory.begin() as session:
+            scan = session.get(EntityScan, chapter.id)
+            if scan and scan.source_hash == fingerprint and scan.version in ("1", "local-1"):
+                return True
+            for entities in collected:
+                _suggest(session, book_id, chapter.number, entities)
+            if scan is None:
+                scan = EntityScan(chapter_id=chapter.id)
+                session.add(scan)
+            scan.source_hash = fingerprint
+            scan.version = "local-1"
+    except IntegrityError:
+        with factory() as session:
+            scan = session.get(EntityScan, chapter.id)
+            if scan and scan.source_hash == fingerprint and scan.version in ("1", "local-1"):
+                return True
+        raise
+    return False
 
 
 def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end: int, settings: Settings,
@@ -146,17 +221,21 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
             if not local and settings.entity_discovery and hasattr(cloud, "discover") and any(c.status != "completed" for c in chunks):
                 _check_cancelled(cancel_event)
                 try:
-                    added, _ = discover_chapter(factory, chapter, paras, cloud, settings.max_attempts)
+                    added, _ = discover_chapter(factory, chapter, paras, cloud, settings.max_attempts,
+                                                max_tokens=settings.max_tokens)
                     log.info("Chapter %s memory discovery: %s new entries awaiting approval", chapter.number, added)
                 except Exception:
                     log.warning("Chapter %s memory discovery unavailable; translation continues. Retry with discover.", chapter.number,
                                 exc_info=True)
             if local and not all(c.status == "completed" for c in chunks):
-                for offset in range(0, len(paras), 20):
-                    _check_cancelled(cancel_event)
-                    entities = local.extract("\n\n".join(p.text for p in paras[offset:offset+20]))
-                    with factory.begin() as session:
-                        _suggest(session, book_id, chapter.number, entities)
+                _check_cancelled(cancel_event)
+                try:
+                    _extract_chapter_local(factory, book_id, chapter, paras, local, settings, cancel_event)
+                except TranslationCancelled:
+                    raise
+                except Exception:
+                    log.warning("Chapter %s local extraction unavailable; translation continues.", chapter.number,
+                                exc_info=True)
             by_id = {p.stable_id: p for p in paras}
             for chunk in chunks:
                 _check_cancelled(cancel_event)
