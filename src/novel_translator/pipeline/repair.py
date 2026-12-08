@@ -19,7 +19,7 @@ def translate_with_repairs(cloud, context, max_attempts, record_usage):
         validate(TranslationResponse(paragraphs=list(accepted.values())), cached_targets, context["mandatory_glossary"])
         log.info("Reused %s approved system messages", len(cached_targets))
     pending = [(pid, text) for pid, text in targets if pid not in accepted]
-    context = resolve_glossary(cloud, {**context, "targets": pending}, record_usage)
+    context = resolve_glossary(cloud, {**context, "targets": pending}, record_usage, max_attempts=max_attempts)
     if not pending:
         return TranslationResponse(paragraphs=[accepted[pid] for pid, _ in targets])
     feedback = []

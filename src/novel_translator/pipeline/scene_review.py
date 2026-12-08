@@ -61,7 +61,7 @@ def check_scene(factory, book_id, number, data, client_factory, budget=1600):
     usage = [0, 0]
 
     def record(inputs, outputs):
-        record_review_usage(factory, book_id, client)
+        record_review_usage(factory, book_id, client, (inputs, outputs))
         usage[0] += inputs
         usage[1] += outputs
 
@@ -96,7 +96,10 @@ def check_scene(factory, book_id, number, data, client_factory, budget=1600):
                 neighbor_ids.update(p.stable_id for p in group[max(0, index - 2):index + 3])
         context["scene_reference"] = [{"paragraph_id": p.stable_id, "source": p.text,
             "thai": translations[p.stable_id]} for p in group if p.stable_id in neighbor_ids - flagged]
-        context = resolve_glossary(client, context, record)
+        try:
+            context = resolve_glossary(client, context, record, max_attempts=2)
+        except Exception as exc:
+            raise RevisionProviderError("Glossary resolution provider failed") from exc
         result = request("verify_scene", context)
         seen = set()
         for decision in result.decisions:
