@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from novel_translator.db.models import Book, Chapter, Character, Glossary, GlossaryRule, Paragraph, TranslationRevision, TranslationRow
@@ -30,6 +30,7 @@ RESTORE_PATH = re.compile(r"/api/review/(\d+)/(\d+)/restore")
 SUGGEST_PATH = re.compile(r"/api/review/(\d+)/(\d+)/suggest")
 CHECK_PATH = re.compile(r"/api/review/(\d+)/check")
 SCENE_PATH = re.compile(r"/api/review/(\d+)/scene-check")
+PREVIEW_SCAN_LIMIT = 200
 
 
 def backup_database(factory: sessionmaker[Session], output: Path = Path("data/backups")) -> Path:
@@ -90,17 +91,21 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                     return self.respond(200, {"book": book.title, "chapters": chapters})
                 if path == "/api/memory":
                     characters = list(session.scalars(select(Character).where(Character.book_id == book_id).order_by(Character.name)))
-                    glossary = list(session.scalars(select(Glossary).where(Glossary.book_id == book_id).order_by(Glossary.term)))
-                    rules = {g.id: session.get(GlossaryRule, g.id) for g in glossary}
+                    glossary_rows = session.execute(
+                        select(Glossary, GlossaryRule)
+                        .outerjoin(GlossaryRule, GlossaryRule.glossary_id == Glossary.id)
+                        .where(Glossary.book_id == book_id)
+                        .order_by(Glossary.term)
+                    ).all()
                     return self.respond(200, {"characters": [
                         {"name": c.name, "thai": c.thai_name, "aliases": json.loads(c.aliases), "approved": c.approved,
                          "voice": read_voice(c.speech_notes)[0], "voice_rules": read_voice(c.speech_notes)[1],
                          "source_chapter": c.source_chapter}
                         for c in characters], "glossary": [
                         {"term": g.term, "thai": g.thai, "approved": g.approved,
-                         "use_when": rules[g.id].use_when if rules[g.id] else "",
-                         "avoid_when": rules[g.id].avoid_when if rules[g.id] else "",
-                         "source_chapter": g.source_chapter} for g in glossary]})
+                         "use_when": rule.use_when if rule else "",
+                         "avoid_when": rule.avoid_when if rule else "",
+                         "source_chapter": g.source_chapter} for g, rule in glossary_rows]})
                 if match := CHAPTER_PATH.fullmatch(path):
                     number = int(match.group(1))
                     chapter = session.scalar(select(Chapter).where(Chapter.book_id == book_id, Chapter.number == number))
@@ -252,26 +257,67 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                 except ValueError as exc:
                     return self.respond(400, {"error": str(exc)})
             aliases = list(dict.fromkeys(a.strip() for a in aliases))
+            create_only = data.get("create_only", False)
+            if "create_only" in data and type(create_only) is not bool:
+                return self.respond(400, {"error": "Invalid create_only flag"})
+            expected_state = data.get("expected")
+            if "expected" in data and not isinstance(expected_state, dict):
+                return self.respond(400, {"error": "Invalid expected snapshot"})
+            if "expected_thai" in data and not isinstance(data.get("expected_thai"), str):
+                return self.respond(400, {"error": "Invalid expected_thai"})
+            if "expected_approved" in data and type(data.get("expected_approved")) is not bool:
+                return self.respond(400, {"error": "Invalid expected_approved"})
+            has_expected_guard = any(key in data for key in ("expected", "expected_thai", "expected_approved"))
             if path == "/api/memory/preview":
                 if kind == "glossary":
                     return self.respond(200, {"examples": [], "note": "ศัพท์เฉพาะมีผลกับการแปลครั้งถัดไป ไม่เปลี่ยนไฟล์ที่ส่งออกแล้ว"})
                 candidate = Character(name=original, thai_name=thai, aliases=json.dumps(aliases, ensure_ascii=False),
                                       approved=approved, book_id=book_id, source_chapter=1)
                 examples = []
-                with factory() as session:
-                    rows = session.scalars(select(TranslationRow.text).join(Paragraph).join(Chapter).where(
-                        Chapter.book_id == book_id).order_by(Chapter.number, Paragraph.number))
-                    for before in rows:
-                        after = normalize_names(before, [candidate])
-                        if before != after:
-                            examples.append({"before": before[:300], "after": after[:300]})
-                            if len(examples) == 5:
-                                break
+                variants = [variant for variant in (original, *aliases) if variant and variant != thai]
+                if approved and variants:
+                    prefilter = or_(*(func.instr(TranslationRow.text, variant) > 0 for variant in variants))
+                    with factory() as session:
+                        rows = session.scalars(
+                            select(TranslationRow.text)
+                            .join(Paragraph)
+                            .join(Chapter)
+                            .where(Chapter.book_id == book_id, prefilter)
+                            .order_by(Chapter.number, Paragraph.number)
+                            .limit(PREVIEW_SCAN_LIMIT)
+                        )
+                        for before in rows:
+                            after = normalize_names(before, [candidate])
+                            if before != after:
+                                examples.append({"before": before[:300], "after": after[:300]})
+                                if len(examples) == 5:
+                                    break
                 return self.respond(200, {"examples": examples,
                                           "note": "ตัวอย่างไม่เกิน 5 ย่อหน้า; การ export จะใช้กฎเดียวกัน"})
             with factory.begin() as session:
                 if kind == "character":
                     row = session.scalar(select(Character).where(Character.book_id == book_id, Character.name == original))
+                    if create_only and row is not None:
+                        return self.respond(409, {"error": "รายการนี้มีอยู่แล้ว กรุณาโหลดข้อมูลใหม่ก่อนแก้ไข"})
+                    if has_expected_guard:
+                        if row is None:
+                            return self.respond(409, {"error": "รายการนี้ถูกลบหรือเปลี่ยนชื่อแล้ว กรุณาโหลดข้อมูลใหม่"})
+                        current_voice, current_rules = read_voice(row.speech_notes)
+                        current_snapshot = {
+                            "thai": row.thai_name,
+                            "approved": bool(row.approved),
+                            "aliases": json.loads(row.aliases) if row.aliases else [],
+                            "voice": current_voice,
+                            "voice_rules": current_rules,
+                        }
+                        if isinstance(expected_state, dict):
+                            for key in ("thai", "approved", "aliases", "voice", "voice_rules"):
+                                if key in expected_state and expected_state[key] != current_snapshot[key]:
+                                    return self.respond(409, {"error": "รายการนี้ถูกแก้ไขจากที่อื่นแล้ว กรุณาโหลดข้อมูลใหม่"})
+                        if "expected_thai" in data and data["expected_thai"] != current_snapshot["thai"]:
+                            return self.respond(409, {"error": "รายการนี้ถูกแก้ไขจากที่อื่นแล้ว กรุณาโหลดข้อมูลใหม่"})
+                        if "expected_approved" in data and data["expected_approved"] != current_snapshot["approved"]:
+                            return self.respond(409, {"error": "รายการนี้ถูกแก้ไขจากที่อื่นแล้ว กรุณาโหลดข้อมูลใหม่"})
                     if row is None:
                         row = Character(book_id=book_id, name=original, source_chapter=1)
                         session.add(row)
@@ -280,13 +326,33 @@ def make_review_handler(factory: sessionmaker[Session], book_id: int, client_fac
                         row.speech_notes = voice_notes
                 else:
                     row = session.scalar(select(Glossary).where(Glossary.book_id == book_id, Glossary.term == original))
+                    if create_only and row is not None:
+                        return self.respond(409, {"error": "รายการนี้มีอยู่แล้ว กรุณาโหลดข้อมูลใหม่ก่อนแก้ไข"})
+                    existing_rule = session.get(GlossaryRule, row.id) if row is not None else None
+                    if has_expected_guard:
+                        if row is None:
+                            return self.respond(409, {"error": "รายการนี้ถูกลบหรือเปลี่ยนชื่อแล้ว กรุณาโหลดข้อมูลใหม่"})
+                        current_snapshot = {
+                            "thai": row.thai,
+                            "approved": bool(row.approved),
+                            "use_when": existing_rule.use_when if existing_rule else "",
+                            "avoid_when": existing_rule.avoid_when if existing_rule else "",
+                        }
+                        if isinstance(expected_state, dict):
+                            for key in ("thai", "approved", "use_when", "avoid_when"):
+                                if key in expected_state and expected_state[key] != current_snapshot[key]:
+                                    return self.respond(409, {"error": "รายการนี้ถูกแก้ไขจากที่อื่นแล้ว กรุณาโหลดข้อมูลใหม่"})
+                        if "expected_thai" in data and data["expected_thai"] != current_snapshot["thai"]:
+                            return self.respond(409, {"error": "รายการนี้ถูกแก้ไขจากที่อื่นแล้ว กรุณาโหลดข้อมูลใหม่"})
+                        if "expected_approved" in data and data["expected_approved"] != current_snapshot["approved"]:
+                            return self.respond(409, {"error": "รายการนี้ถูกแก้ไขจากที่อื่นแล้ว กรุณาโหลดข้อมูลใหม่"})
                     if row is None:
                         row = Glossary(book_id=book_id, term=original, source_chapter=1)
                         session.add(row)
                     row.thai, row.approved = thai, approved
                     if scope is not None:
                         session.flush()
-                        rule = session.get(GlossaryRule, row.id)
+                        rule = existing_rule if existing_rule is not None else session.get(GlossaryRule, row.id)
                         if scope[0]:
                             if rule is None:
                                 rule = GlossaryRule(glossary_id=row.id)

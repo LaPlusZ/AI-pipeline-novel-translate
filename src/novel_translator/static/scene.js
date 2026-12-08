@@ -1,7 +1,12 @@
 (() => {
   const el = (id) => document.getElementById(id);
-  let chapter = null, items = [], scenes = [], listeners = [];
+  let chapter = null, items = [], scenes = [], listeners = [], localChecking = 0;
   const fieldFor = (id) => document.querySelector(`textarea[data-paragraph-id="${id}"]`);
+  const isChecking = () => (window.isChecking ? window.isChecking() : localChecking > 0);
+  const addChecking = (delta) => {
+    if (window.setChecking) window.setChecking(delta);
+    else localChecking = Math.max(0, localChecking + delta);
+  };
   function clear() {
     listeners.forEach(([field, listener]) => field.removeEventListener("input", listener));
     listeners = [];
@@ -22,7 +27,7 @@
     clear(); el("sceneStatus").textContent = "ยังไม่ได้ตรวจฉากที่เลือก";
   });
   el("sceneRun").addEventListener("click", async () => {
-    if (saving || hasUnsaved()) { el("sceneStatus").textContent = "บันทึกคำแปลที่แก้และรอคำขอปัจจุบันก่อนตรวจ"; return; }
+    if (saving || isChecking() || hasUnsaved()) { el("sceneStatus").textContent = "บันทึกคำแปลที่แก้และรอคำขอปัจจุบันก่อนตรวจ"; return; }
     const scene = scenes.find((group) => group.id === Number(el("sceneSelect").value));
     if (!scene) return;
     const selected = items.filter((item) => scene.paragraph_ids.includes(item.id));
@@ -30,7 +35,7 @@
       el("sceneStatus").textContent = "แปลทุกย่อหน้าในฉากนี้ให้เสร็จก่อนตรวจ"; return;
     }
     const snapshots = selected.map((item) => ({ id: item.id, expected: item.translation }));
-    clear(); saving++; el("sceneRun").disabled = true; el("sceneSelect").disabled = true;
+    clear(); addChecking(1); el("sceneRun").disabled = true; el("sceneSelect").disabled = true;
     el("sceneStatus").textContent = "กำลังอ่านภาษาไทยทั้งฉากและเทียบต้นฉบับเฉพาะจุดที่พบ…";
     try {
       const data = await jsonResponse(await fetch(`api/review/${chapter}/scene-check`, {
@@ -73,7 +78,7 @@
         const note = document.createElement("p"); note.className = "note";
         staleNotes.push([suggestion.id, note, accept]);
         accept.addEventListener("click", () => {
-          if (saving || acceptedIds.has(suggestion.id) || stale()) { refresh(); return; }
+          if (saving || isChecking() || acceptedIds.has(suggestion.id) || stale()) { refresh(); return; }
           const field = fieldFor(suggestion.id);
           if (!field) return;
           acceptedIds.add(suggestion.id);
@@ -98,6 +103,6 @@
       refresh();
       el("sceneStatus").textContent = `ตรวจ ${data.checked} ย่อหน้า · ${data.suggestions.length} ข้อเสนอ · ${data.model} · โทเคนเข้า ${data.input_tokens} / ออก ${data.output_tokens}`;
     } catch (error) { el("sceneStatus").textContent = `ตรวจฉากไม่สำเร็จ · ${error.message}`; }
-    finally { saving--; el("sceneRun").disabled = false; el("sceneSelect").disabled = false; }
+    finally { addChecking(-1); el("sceneRun").disabled = false; el("sceneSelect").disabled = false; }
   });
 })();

@@ -1,7 +1,12 @@
 (() => {
   const el = (id) => document.getElementById(id);
-  let chapter = null, items = [], stopped = false;
+  let chapter = null, items = [], stopped = false, localChecking = 0;
   let listeners = [];
+  const isChecking = () => (window.isChecking ? window.isChecking() : localChecking > 0);
+  const addChecking = (delta) => {
+    if (window.setChecking) window.setChecking(delta);
+    else localChecking = Math.max(0, localChecking + delta);
+  };
   const clearFindings = () => {
     listeners.forEach(([field, callback]) => field.removeEventListener("input", callback));
     listeners = [];
@@ -16,9 +21,9 @@
     stopped = true; el("qualityStop").disabled = true;
   });
   el("qualityRun").addEventListener("click", async () => {
-    if (saving || hasUnsaved()) { el("qualityStatus").textContent = "บันทึกคำแปลที่แก้และรอคำขอปัจจุบันก่อนตรวจ"; return; }
+    if (saving || isChecking() || hasUnsaved()) { el("qualityStatus").textContent = "บันทึกคำแปลที่แก้และรอคำขอปัจจุบันก่อนตรวจ"; return; }
     const snapshots = items.filter((item) => item.translation !== null).map((item) => ({ id: item.id, expected: item.translation }));
-    el("qualityRun").disabled = true; el("qualityStop").disabled = false; stopped = false; saving++;
+    el("qualityRun").disabled = true; el("qualityStop").disabled = false; stopped = false; addChecking(1);
     clearFindings();
     let checked = 0, count = 0, inputs = 0, outputs = 0;
     try {
@@ -61,6 +66,6 @@
       el("qualityStatus").textContent = `${stopped ? "หยุดแล้ว" : "ตรวจเสร็จ"} ${checked} / ${snapshots.length} ย่อหน้า · ${count} จุดที่ควรตรวจ · โทเคนเข้า ${inputs} / ออก ${outputs} · ผลนี้ไม่ยืนยันความถูกต้องทั้งหมด`;
     } catch (error) {
       el("qualityStatus").textContent = `ตรวจได้ ${checked} / ${snapshots.length} ย่อหน้า · ยังตรวจไม่ครบ: ${error.message}`;
-    } finally { saving--; el("qualityRun").disabled = false; el("qualityStop").disabled = true; }
+    } finally { addChecking(-1); el("qualityRun").disabled = false; el("qualityStop").disabled = true; }
   });
 })();

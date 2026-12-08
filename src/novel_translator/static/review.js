@@ -4,6 +4,9 @@ const status = document.getElementById("status");
 let requestNumber = 0;
 let currentChapter = null;
 let saving = 0;
+let checking = 0;
+window.isChecking = () => checking > 0;
+window.setChecking = (delta) => { checking = Math.max(0, checking + delta); };
 const hasUnsaved = () => [...paragraphs.querySelectorAll("textarea")]
   .some((field) => !field.disabled && field.value !== field.dataset.saved);
 
@@ -66,7 +69,10 @@ async function loadChapter(number) {
             restore.type = "button";
             restore.textContent = "คืนข้อความนี้";
             restore.addEventListener("click", async () => {
-              if (field.disabled) return;
+              if (field.disabled || checking) {
+                if (checking) note.textContent = "รอการตรวจปัจจุบันให้เสร็จก่อนย้อนกลับ";
+                return;
+              }
               if (field.value !== item.translation && !confirm("ข้อความที่ยังไม่ได้บันทึกจะหายไป ย้อนกลับหรือไม่?")) return;
               saving++;
               restore.disabled = true;
@@ -98,6 +104,10 @@ async function loadChapter(number) {
         note.classList.remove("error");
       });
       button.addEventListener("click", async () => {
+        if (checking) {
+          note.textContent = "รอการตรวจปัจจุบันให้เสร็จก่อนบันทึก";
+          return;
+        }
         saving++;
         button.disabled = true;
         field.disabled = true;
@@ -133,7 +143,7 @@ async function loadChapter(number) {
       if (item.translation !== null) translation.append(window.revisionTools({
         number, item, field,
         busy: (active) => {
-          saving += active ? 1 : -1;
+          checking = Math.max(0, checking + (active ? 1 : -1));
           field.disabled = active;
           historyButton.disabled = active;
           button.disabled = active || field.value === item.translation;
@@ -144,22 +154,26 @@ async function loadChapter(number) {
     }
     paragraphs.replaceChildren(fragment);
     currentChapter = number;
+    select.value = String(number);
     if (window.setQualityChapter) window.setQualityChapter(number, data.paragraphs);
     if (window.setSceneChapter) window.setSceneChapter(number, data.paragraphs, data.scenes);
     status.textContent = `ตอนที่ ${number} · ${data.paragraphs.length} ย่อหน้า`;
   } catch (error) {
-    if (request === requestNumber) status.textContent = error.message;
+    if (request === requestNumber) {
+      if (currentChapter !== null) select.value = String(currentChapter);
+      status.textContent = error.message;
+    }
   }
 }
 
 select.addEventListener("change", () => {
-  if (saving) {
-    select.value = currentChapter;
-    status.textContent = "รอบันทึกให้เสร็จก่อนเปลี่ยนตอน";
+  if (saving || checking) {
+    if (currentChapter !== null) select.value = String(currentChapter);
+    status.textContent = saving ? "รอบันทึกให้เสร็จก่อนเปลี่ยนตอน" : "รอการตรวจปัจจุบันให้เสร็จก่อนเปลี่ยนตอน";
     return;
   }
   if (hasUnsaved() && !confirm("มีคำแปลที่ยังไม่ได้บันทึก ต้องการเปลี่ยนตอนหรือไม่?")) {
-    select.value = currentChapter;
+    if (currentChapter !== null) select.value = String(currentChapter);
     return;
   }
   loadChapter(Number(select.value));
