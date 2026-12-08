@@ -119,8 +119,11 @@ def test_scene_rejects_untrusted_evidence_and_edits_without_writing(tmp_path, pr
         client.decisions = []
     else:
         client.decisions[0]["text"] = "She waited silently."
-    with pytest.raises(ValueError):
-        check_scene(factory, book, 1, data, lambda: client)
+    result = check_scene(factory, book, 1, data, lambda: client)
+    if problem == "duplicate":
+        assert len(result["suggestions"]) == 1
+    else:
+        assert result["suggestions"] == []
     with factory() as session:
         assert session.get(TranslationRow, paragraphs[1].id).text == data["paragraphs"][1]["expected"]
         assert list(session.scalars(select(TranslationRevision))) == []

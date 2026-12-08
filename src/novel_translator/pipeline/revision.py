@@ -5,7 +5,8 @@ from novel_translator.memory.context import build_context
 from novel_translator.memory.names import normalize_names
 from novel_translator.db.models import Character
 from novel_translator.memory.glossary import resolve_glossary
-from novel_translator.pipeline.validator import validate
+from novel_translator.pipeline.validator import validate, validate_structure
+from novel_translator.schemas import Translation, TranslationResponse
 
 
 class RevisionProviderError(Exception):
@@ -22,10 +23,14 @@ def record_review_usage(factory, book_id, client, usage=None):
 def suggest_revision(factory, book_id, number, paragraph_id, data, client_factory, budget=1600):
     if not isinstance(data, dict) or data.get("mode") not in ("polish", "dialogue", "retranslate"):
         raise ValueError("Choose a revision mode")
-    for key, limit in (("expected", 50000), ("draft", 50000), ("instruction", 2000)):
-        if not isinstance(data.get(key), str) or len(data[key]) > limit or "\x00" in data[key]:
+    mode = data["mode"]
+    draft = data.get("draft", "") if mode == "retranslate" else data.get("draft")
+    for key, val, limit in (("expected", data.get("expected"), 50000),
+                            ("draft", draft, 50000),
+                            ("instruction", data.get("instruction"), 2000)):
+        if not isinstance(val, str) or len(val) > limit or "\x00" in val:
             raise ValueError("Invalid revision text or instruction")
-    if not data["draft"].strip():
+    if mode != "retranslate" and not draft.strip():
         raise ValueError("Translation must not be empty")
     with factory() as session:
         result = session.execute(select(Paragraph, TranslationRow).join(Chapter)
@@ -42,33 +47,51 @@ def suggest_revision(factory, book_id, number, paragraph_id, data, client_factor
         context = build_context(session, book_id, number, targets,
             [(p.stable_id, p.text) for p in neighbors if p.number < paragraph.number],
             [(p.stable_id, p.text) for p in neighbors if p.number > paragraph.number], budget)
-        context["revision"] = {"mode": data["mode"], "draft": data["draft"], "instruction": data["instruction"]}
+        revision_payload = {"mode": mode, "instruction": data["instruction"]}
+        if mode != "retranslate":
+            revision_payload["draft"] = draft
+        context["revision"] = revision_payload
         characters = list(session.scalars(select(Character).where(Character.book_id == book_id,
             Character.approved.is_(True), Character.source_chapter <= number)))
     try:
         client = client_factory()
     except Exception as exc:
         raise RevisionProviderError("Provider configuration failed") from exc
-    sense_usage = [0, 0]
-    def record_senses(inputs, outputs):
+    total_usage = [0, 0]
+    def record_usage(inputs, outputs):
         record_review_usage(factory, book_id, client, (inputs, outputs))
-        sense_usage[0] += inputs
-        sense_usage[1] += outputs
+        total_usage[0] += inputs
+        total_usage[1] += outputs
     try:
-        context = resolve_glossary(client, context, record_senses, max_attempts=2)
+        context = resolve_glossary(client, context, record_usage, max_attempts=2)
     except Exception as exc:
         raise RevisionProviderError("Glossary resolution provider failed") from exc
-    try:
+    feedback = None
+    for attempt in range(2):
+        request = dict(context)
+        if feedback:
+            request["repair"] = {"errors": [feedback]}
         try:
-            response = client.translate(context)
-        except Exception as exc:
-            raise RevisionProviderError("Provider request failed") from exc
-        validate(response, targets, context["mandatory_glossary"], context.get("paragraph_glossary"))
-        text = normalize_names(response.paragraphs[0].text, characters)
-        if not text.strip() or len(text) > 50000 or "\x00" in text:
-            raise ValueError("Invalid suggestion")
-    finally:
-        inputs, outputs = client.usage
-        record_review_usage(factory, book_id, client)
-    return {"text": text, "model": client.model, "input_tokens": inputs + sense_usage[0],
-            "output_tokens": outputs + sense_usage[1]}
+            try:
+                response = client.translate(request)
+            except Exception as exc:
+                raise RevisionProviderError("Provider request failed") from exc
+        finally:
+            record_usage(*getattr(client, "usage", (0, 0)))
+        try:
+            validate_structure(response, targets)
+            raw_text = response.paragraphs[0].text
+            text = normalize_names(raw_text, characters)
+            if not text.strip() or len(text) > 50000 or "\x00" in text:
+                raise ValueError("Invalid suggestion")
+            validate(TranslationResponse(paragraphs=[Translation(paragraph_id=paragraph.stable_id, text=text)]),
+                     targets, context["mandatory_glossary"], context.get("paragraph_glossary"))
+            return {"text": text, "model": client.model, "input_tokens": total_usage[0],
+                    "output_tokens": total_usage[1]}
+        except ValueError as exc:
+            if attempt == 1:
+                raise
+            feedback = {"paragraph_id": paragraph.stable_id, "reason": str(exc)[:2000]}
+            if response.paragraphs:
+                feedback["previous_translation"] = response.paragraphs[0].text[:6000]
+    raise AssertionError("unreachable")

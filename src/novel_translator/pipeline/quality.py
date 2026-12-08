@@ -1,9 +1,30 @@
 """Evidence-grounded quality suggestions; never writes translations."""
+import logging
+import re
 from sqlalchemy import select
 from novel_translator.db.models import Chapter, Paragraph, TranslationRow
 from novel_translator.memory.context import build_context
 from novel_translator.pipeline.revision import RevisionProviderError, record_review_usage
 from novel_translator.memory.glossary import resolve_glossary
+
+log = logging.getLogger(__name__)
+_QUOTE_TRANSLATION = str.maketrans({
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201c": '"',
+    "\u201d": '"',
+})
+
+
+def normalize_quote(text: str) -> str:
+    return re.sub(r"\s+", " ", text.translate(_QUOTE_TRANSLATION)).strip()
+
+
+def quote_matches(quote: str, text: str) -> bool:
+    if quote in text:
+        return True
+    normalized = normalize_quote(quote)
+    return bool(normalized) and normalized in normalize_quote(text)
 
 
 def check_quality(factory, book_id, number, data, client_factory, budget=1600):
@@ -55,10 +76,17 @@ def check_quality(factory, book_id, number, data, client_factory, budget=1600):
         findings = []
         for finding in report.findings:
             pair = by_id.get(finding.paragraph_id)
-            if pair is None or finding.source_quote not in pair[0].text or (
-                finding.translation_quote not in pair[1].text or
-                not finding.translation_quote and finding.category != "omission"):
-                raise ValueError("Model returned a finding without matching paragraph evidence")
+            if pair is None or not quote_matches(finding.source_quote, pair[0].text):
+                log.warning("Dropping ungrounded quality finding for %s", finding.paragraph_id)
+                continue
+            has_trans_quote = bool(finding.translation_quote.strip())
+            if has_trans_quote:
+                trans_ok = quote_matches(finding.translation_quote, pair[1].text)
+            else:
+                trans_ok = finding.category == "omission"
+            if not trans_ok:
+                log.warning("Dropping quality finding with unmatched Thai quote for %s", finding.paragraph_id)
+                continue
             findings.append({**finding.model_dump(), "id": pair[0].id,
                 "kind": "style" if finding.category == "fluency" else "accuracy"})
     finally:

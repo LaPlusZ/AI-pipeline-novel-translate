@@ -1,6 +1,43 @@
 import re
 from novel_translator.schemas import TranslationResponse
 
+_SENTENCE_INITIAL_PREFIX = re.compile(r'(?:^|.*[.!?…][\]\)"\'”’]*\s+)[\[\("\'“‘—-]*', re.DOTALL)
+
+
+def _is_sentence_initial(source: str, start: int) -> bool:
+    return bool(_SENTENCE_INITIAL_PREFIX.fullmatch(source[:start]))
+
+
+def _term_requires_translation(source: str, original: str) -> bool:
+    pattern = r"(?<!\w)" + re.escape(original) + r"(?!\w)"
+    if original == original.lower():
+        return bool(re.search(pattern, source, re.IGNORECASE))
+    matches = list(re.finditer(pattern, source))
+    if not matches:
+        return False
+    lowercase = r"(?<!\w)" + re.escape(original.lower()) + r"(?!\w)"
+    if not re.search(lowercase, source):
+        return True
+    if any(ch.isupper() for ch in original[1:]):
+        return True
+    return any(not _is_sentence_initial(source, m.start()) for m in matches)
+
+
+def _has_substantial_english_leak(source: str, translated: str) -> bool:
+    source_words = re.findall(r"[A-Za-z]{2,}", source)
+    if len(source_words) < 8:
+        return False
+    translated_words = re.findall(r"[A-Za-z]{2,}", translated)
+    if len(translated_words) < 8:
+        return False
+    translated_en_letters = len(re.findall(r"[A-Za-z]", translated))
+    if translated_en_letters < 35:
+        return False
+    translated_thai_chars = len(re.findall(r"[\u0e00-\u0e7f]", translated))
+    if translated_en_letters >= translated_thai_chars:
+        return True
+    return len(translated_words) / len(source_words) >= 0.5 and translated_en_letters > translated_thai_chars * 0.5
+
 
 def validate_structure(response: TranslationResponse, targets: list[tuple[str, str]]) -> None:
     expected = [id for id, _ in targets]
@@ -26,11 +63,10 @@ def validate(response: TranslationResponse, targets: list[tuple[str, str]], term
             raise ValueError("Translation contains unexpected Chinese characters")
         if source.strip().casefold() == translated.strip().casefold() and re.search(r"[A-Za-z]", source):
             raise ValueError("Translation copied the English source unchanged")
+        if _has_substantial_english_leak(source, translated):
+            raise ValueError("Translation contains substantial untranslated English prose")
         for original, thai in terms:
-            pattern = r"(?<!\w)" + re.escape(original) + r"(?!\w)"
-            lowercase = r"(?<!\w)" + re.escape(original.lower()) + r"(?!\w)"
-            if (re.search(pattern, source) and thai not in translated
-                    and not (original != original.lower() and re.search(lowercase, source))):
+            if _term_requires_translation(source, original) and thai not in translated:
                 raise ValueError(f"Approved term missing: {original} -> {thai}")
         for original, thai in (paragraph_terms or {}).get(paragraph_id, []):
             if thai not in translated:

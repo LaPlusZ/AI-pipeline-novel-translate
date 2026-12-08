@@ -39,8 +39,7 @@ def test_quality_evidence_ids_staleness_usage_and_local_api(tmp_path):
     for key, value in (("paragraph_id", "foreign"), ("source_quote", "invented evidence"),
                        ("translation_quote", "invented Thai evidence"), ("translation_quote", "")):
         old = finding[key]; finding[key] = value
-        with pytest.raises(ValueError):
-            check_quality(factory, book, 1, data, lambda: client)
+        assert check_quality(factory, book, 1, data, lambda: client)["findings"] == []
         finding[key] = old
     with pytest.raises(LookupError):
         check_quality(factory, book + 1, 1, data, lambda: client)

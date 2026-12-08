@@ -22,6 +22,12 @@ def resolve_glossary(client, context, record_usage, max_attempts: int = 1):
         "reference_before": context.get("reference_before", []),
         "reference_after": context.get("reference_after", []),
     }
+    if context.get("scene_reference"):
+        base_request["scene_reference"] = [
+            (item["paragraph_id"], item["source"])
+            for item in context["scene_reference"]
+            if isinstance(item, dict) and "paragraph_id" in item and "source" in item
+        ]
     expected = {(item["paragraph_id"], item["term"].casefold()): item for item in candidates}
     sources = dict(context["targets"])
     feedback = ""
