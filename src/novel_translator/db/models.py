@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -54,7 +54,10 @@ class Paragraph(Base):
 
 class Chunk(Base):
     __tablename__ = "chunks"
-    __table_args__ = (UniqueConstraint("chapter_id", "number"),)
+    __table_args__ = (
+        UniqueConstraint("chapter_id", "number"),
+        Index("ix_chunks_status", "status"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id"))
     number: Mapped[int]
@@ -76,6 +79,9 @@ class TranslationRow(Base):
 
 class TranslationRevision(Base):
     __tablename__ = "translation_revisions"
+    __table_args__ = (
+        Index("ix_translation_revisions_paragraph_id", "paragraph_id"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     paragraph_id: Mapped[int] = mapped_column(ForeignKey("paragraphs.id"))
     previous_text: Mapped[str] = mapped_column(Text)
@@ -127,7 +133,10 @@ class ApprovedMessage(Base):
 
 class ChapterSummary(Base):
     __tablename__ = "chapter_summaries"
-    __table_args__ = (UniqueConstraint("chapter_id"),)
+    __table_args__ = (
+        UniqueConstraint("chapter_id"),
+        Index("ix_chapter_summaries_book_id_chapter_number", "book_id", "chapter_number"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     chapter_id: Mapped[int] = mapped_column(ForeignKey("chapters.id"))
     book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))
@@ -137,6 +146,9 @@ class ChapterSummary(Base):
 
 class TranslationJob(Base):
     __tablename__ = "translation_jobs"
+    __table_args__ = (
+        Index("ix_translation_jobs_book_id_status", "book_id", "status"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))
     start_chapter: Mapped[int]
@@ -147,6 +159,9 @@ class TranslationJob(Base):
 
 class LLMUsage(Base):
     __tablename__ = "llm_usage"
+    __table_args__ = (
+        Index("ix_llm_usage_book_id", "book_id"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     chunk_id: Mapped[int | None] = mapped_column(ForeignKey("chunks.id"), nullable=True)
     book_id: Mapped[int] = mapped_column(ForeignKey("books.id"))

@@ -20,7 +20,7 @@ def list_messages(session, book_id):
     groups = {}
     rows = session.execute(select(Paragraph.text, TranslationRow.text).join(Chapter)
         .outerjoin(TranslationRow, TranslationRow.paragraph_id == Paragraph.id).where(
-            Chapter.book_id == book_id).order_by(Chapter.number, Paragraph.number))
+            Chapter.book_id == book_id, Paragraph.text.like("[%]")).order_by(Chapter.number, Paragraph.number))
     for source, thai in rows:
         if not is_system_message(source):
             continue

@@ -23,8 +23,21 @@ def _migrate_v1(_conn: Connection) -> None:
     """Record baseline schema version after initial create_all."""
 
 
+def _migrate_v2(conn: Connection) -> None:
+    """Add scaling indexes for existing databases (idempotent, rollback-safe)."""
+    for statement in (
+        "CREATE INDEX IF NOT EXISTS ix_chunks_status ON chunks (status)",
+        "CREATE INDEX IF NOT EXISTS ix_translation_revisions_paragraph_id ON translation_revisions (paragraph_id)",
+        "CREATE INDEX IF NOT EXISTS ix_chapter_summaries_book_id_chapter_number ON chapter_summaries (book_id, chapter_number)",
+        "CREATE INDEX IF NOT EXISTS ix_translation_jobs_book_id_status ON translation_jobs (book_id, status)",
+        "CREATE INDEX IF NOT EXISTS ix_llm_usage_book_id ON llm_usage (book_id)",
+    ):
+        conn.execute(text(statement))
+
+
 SQLITE_MIGRATIONS: tuple[tuple[int, Callable[[Connection], None]], ...] = (
     (1, _migrate_v1),
+    (2, _migrate_v2),
 )
 SCHEMA_VERSION = SQLITE_MIGRATIONS[-1][0]
 
