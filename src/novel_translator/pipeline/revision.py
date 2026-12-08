@@ -1,23 +1,17 @@
 """Generate a validated paragraph suggestion without replacing saved prose."""
 from sqlalchemy import select
-from novel_translator.db.models import Chapter, LLMUsage, Paragraph, TranslationRow
+from novel_translator.db.models import Chapter, Character, Paragraph, TranslationRow
 from novel_translator.memory.context import build_context
 from novel_translator.memory.names import normalize_names
-from novel_translator.db.models import Character
-from novel_translator.memory.glossary import resolve_glossary
+from novel_translator.pipeline.review_common import (
+    RevisionProviderError,
+    check_optimistic_match,
+    make_review_client,
+    record_review_usage,
+    resolve_review_glossary,
+)
 from novel_translator.pipeline.validator import validate, validate_structure
 from novel_translator.schemas import Translation, TranslationResponse
-
-
-class RevisionProviderError(Exception):
-    pass
-
-
-def record_review_usage(factory, book_id, client, usage=None):
-    inputs, outputs = client.usage if usage is None else usage
-    with factory.begin() as session:
-        session.add(LLMUsage(book_id=book_id, chunk_id=None, provider="cloud", model=client.model,
-                             input_tokens=inputs, output_tokens=outputs))
 
 
 def suggest_revision(factory, book_id, number, paragraph_id, data, client_factory, budget=1600):
@@ -39,10 +33,10 @@ def suggest_revision(factory, book_id, number, paragraph_id, data, client_factor
         if result is None:
             raise LookupError("Translated paragraph not found")
         paragraph, row = result
-        if row.text != data["expected"]:
-            raise RuntimeError("Translation changed elsewhere; reload this chapter")
+        check_optimistic_match(row.text, data["expected"])
+        chapter_id = paragraph.chapter_id
         targets = [(paragraph.stable_id, paragraph.text)]
-        neighbors = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == paragraph.chapter_id,
+        neighbors = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == chapter_id,
             Paragraph.number.between(paragraph.number - 2, paragraph.number + 2)).order_by(Paragraph.number)))
         context = build_context(session, book_id, number, targets,
             [(p.stable_id, p.text) for p in neighbors if p.number < paragraph.number],
@@ -53,19 +47,17 @@ def suggest_revision(factory, book_id, number, paragraph_id, data, client_factor
         context["revision"] = revision_payload
         characters = list(session.scalars(select(Character).where(Character.book_id == book_id,
             Character.approved.is_(True), Character.source_chapter <= number)))
-    try:
-        client = client_factory()
-    except Exception as exc:
-        raise RevisionProviderError("Provider configuration failed") from exc
+    client = make_review_client(client_factory)
     total_usage = [0, 0]
-    def record_usage(inputs, outputs):
-        record_review_usage(factory, book_id, client, (inputs, outputs))
-        total_usage[0] += inputs
-        total_usage[1] += outputs
-    try:
-        context = resolve_glossary(client, context, record_usage, max_attempts=2)
-    except Exception as exc:
-        raise RevisionProviderError("Glossary resolution provider failed") from exc
+
+    def record_stage(stage: str):
+        def _record(inputs: int, outputs: int) -> None:
+            record_review_usage(factory, book_id, client.model, (inputs, outputs), chapter_id=chapter_id, stage=stage)
+            total_usage[0] += inputs
+            total_usage[1] += outputs
+        return _record
+
+    context = resolve_review_glossary(client, context, record_stage("revision_glossary"), max_attempts=2)
     feedback = None
     for attempt in range(2):
         request = dict(context)
@@ -77,7 +69,8 @@ def suggest_revision(factory, book_id, number, paragraph_id, data, client_factor
             except Exception as exc:
                 raise RevisionProviderError("Provider request failed") from exc
         finally:
-            record_usage(*getattr(client, "usage", (0, 0)))
+            inputs, outputs = getattr(client, "usage", (0, 0))
+            record_stage("revision")(inputs, outputs)
         try:
             validate_structure(response, targets)
             raw_text = response.paragraphs[0].text

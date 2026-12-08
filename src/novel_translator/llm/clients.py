@@ -213,6 +213,12 @@ def _is_unsupported_response_format(exc: BadRequestError) -> bool:
     ))
 
 
+def _validate_summary(response: SummaryResponse) -> SummaryResponse:
+    if not response.summary.strip() or len(response.summary) > 4000:
+        raise ValueError("Invalid continuity summary")
+    return response
+
+
 class CloudClient:
     def _cloud_chat_json(self, messages: list[dict], schema, max_tokens: int | None = None):
         limit = self.max_tokens if max_tokens is None else max_tokens
@@ -343,9 +349,7 @@ class CloudClient:
         response = self._structured_request(
             None, system, SummaryResponse, max_tokens=min(self.max_tokens, 1024), user_content=text,
         )
-        if not response.summary.strip() or len(response.summary) > 4000:
-            raise ValueError("Invalid continuity summary")
-        return response
+        return _validate_summary(response)
 
     def __init__(self, api_key: str, model: str, base_url: str = "",
                  timeout: float = DEFAULT_TIMEOUT, max_tokens: int = DEFAULT_MAX_TOKENS,
@@ -664,5 +668,6 @@ class LocalClient:
         return EntityResponse(characters=characters, glossary=glossary)
 
     def summarize(self, text: str) -> SummaryResponse:
-        return self._ask(text[:12000], SummaryResponse, system=load_prompt("summarize"))
+        response = self._ask(text[:12000], SummaryResponse, system=load_prompt("summarize"))
+        return _validate_summary(response)
 

@@ -7,12 +7,18 @@ from sqlalchemy import select
 from novel_translator.db.models import Chapter, Character, Paragraph, TranslationRow
 from novel_translator.ingestion.chunker import is_scene_break, split_scenes
 from novel_translator.memory.context import build_context
-from novel_translator.memory.glossary import resolve_glossary
 from novel_translator.memory.names import normalize_names
 from novel_translator.memory.style import get_style
 from novel_translator.memory.voice import read_voice
 from novel_translator.pipeline.quality import quote_matches
-from novel_translator.pipeline.revision import RevisionProviderError, record_review_usage
+from novel_translator.pipeline.review_common import (
+    RevisionProviderError,
+    assert_char_budget,
+    check_optimistic_match,
+    make_review_client,
+    record_review_usage,
+    resolve_review_glossary,
+)
 from novel_translator.pipeline.validator import validate
 from novel_translator.schemas import Translation, TranslationResponse
 
@@ -49,10 +55,12 @@ def check_scene(factory, book_id, number, data, client_factory, budget=1600):
         translations = {p.stable_id: row.text for p, row in rows if row is not None and p.id in expected}
         if len(translations) != len(group):
             raise ValueError("Translate every paragraph in this scene before review")
-        if any(translations[p.stable_id] != expected[p.id] for p in group):
-            raise RuntimeError("Translation changed elsewhere; reload this chapter")
-        if sum(len(p.text) + len(translations[p.stable_id]) for p in group) > 40000:
-            raise ValueError("The complete scene exceeds the 40,000 character review limit")
+        check_optimistic_match({p.id: translations[p.stable_id] for p in group}, expected)
+        assert_char_budget(
+            (text for p in group for text in (p.text, translations[p.stable_id])),
+            message="The complete scene exceeds the 40,000 character review limit",
+        )
+        chapter_id = group[0].chapter_id
         characters = list(session.scalars(select(Character).where(Character.book_id == book_id,
             Character.approved.is_(True), Character.source_chapter <= number).order_by(Character.name)))
         source_text = " ".join(p.text for p in group)
@@ -79,26 +87,26 @@ def check_scene(factory, book_id, number, data, client_factory, budget=1600):
             "style": {"guide": style.get("guide", ""),
                       "examples": [example["thai"] for example in style.get("examples", [])]},
             "characters": scene_characters}
-    try:
-        client = client_factory()
-    except Exception as exc:
-        raise RevisionProviderError("Provider configuration failed") from exc
+    client = make_review_client(client_factory)
     usage = [0, 0]
 
-    def record(inputs, outputs):
-        record_review_usage(factory, book_id, client, (inputs, outputs))
-        usage[0] += inputs
-        usage[1] += outputs
+    def record_stage(stage: str):
+        def _record(inputs: int, outputs: int) -> None:
+            record_review_usage(factory, book_id, client.model, (inputs, outputs), chapter_id=chapter_id, stage=stage)
+            usage[0] += inputs
+            usage[1] += outputs
+        return _record
 
-    def request(method, payload):
+    def request(method, payload, stage):
         try:
             return getattr(client, method)(payload)
         except Exception as exc:
             raise RevisionProviderError("Scene review provider failed") from exc
         finally:
-            record(*client.usage)
+            inputs, outputs = getattr(client, "usage", (0, 0))
+            record_stage(stage)(inputs, outputs)
 
-    report = request("review_scene", thai_context)
+    report = request("review_scene", thai_context, "scene_review")
     by_id = {p.stable_id: p for p in group}
     valid_findings = []
     for finding in report.findings:
@@ -137,11 +145,8 @@ def check_scene(factory, book_id, number, data, client_factory, budget=1600):
                 neighbor_ids.update(p.stable_id for p in group[max(0, index - 2):index + 3])
         context["scene_reference"] = [{"paragraph_id": p.stable_id, "source": p.text,
             "thai": translations[p.stable_id]} for p in group if p.stable_id in neighbor_ids - flagged]
-        try:
-            context = resolve_glossary(client, context, record, max_attempts=2)
-        except Exception as exc:
-            raise RevisionProviderError("Glossary resolution provider failed") from exc
-        result = request("verify_scene", context)
+        context = resolve_review_glossary(client, context, record_stage("scene_glossary"), max_attempts=2)
+        result = request("verify_scene", context, "scene_verify")
         seen = set()
         for decision in result.decisions:
             pid = decision.paragraph_id
@@ -173,7 +178,6 @@ def check_scene(factory, book_id, number, data, client_factory, budget=1600):
     with factory() as session:
         current = dict(session.execute(select(Paragraph.id, TranslationRow.text).join(TranslationRow,
             TranslationRow.paragraph_id == Paragraph.id).where(Paragraph.id.in_(expected))).all())
-        if current != expected:
-            raise RuntimeError("Scene changed during review; reload before trying again")
+        check_optimistic_match(current, expected, "Scene changed during review; reload before trying again")
     return {"suggestions": suggestions, "dismissed": dismissed, "checked": len(group),
             "model": client.model, "input_tokens": usage[0], "output_tokens": usage[1]}

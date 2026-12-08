@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Literal
+from typing import Annotated, Literal
 
 
 class Translation(BaseModel):
@@ -14,24 +14,28 @@ class TranslationResponse(BaseModel):
 
 
 class CharacterSuggestion(BaseModel):
-    name: str
-    thai_name: str = ""
-    aliases: list[str] = Field(default_factory=list)
-    speech_notes: str = ""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=255)
+    thai_name: str = Field(default="", max_length=255)
+    aliases: list[Annotated[str, Field(max_length=255)]] = Field(default_factory=list, max_length=20)
+    speech_notes: str = Field(default="", max_length=2000)
 
 
 class GlossarySuggestion(BaseModel):
-    term: str
-    thai: str
+    model_config = ConfigDict(extra="forbid")
+    term: str = Field(max_length=255)
+    thai: str = Field(max_length=255)
 
 
 class EntityResponse(BaseModel):
-    characters: list[CharacterSuggestion] = Field(default_factory=list)
-    glossary: list[GlossarySuggestion] = Field(default_factory=list)
+    model_config = ConfigDict(extra="forbid")
+    characters: list[CharacterSuggestion] = Field(default_factory=list, max_length=100)
+    glossary: list[GlossarySuggestion] = Field(default_factory=list, max_length=100)
 
 
 class SummaryResponse(BaseModel):
-    summary: str
+    model_config = ConfigDict(extra="forbid")
+    summary: str = Field(max_length=4000)
 
 
 class DiscoveredEntity(BaseModel):
