@@ -1,5 +1,7 @@
 """Read a whole Thai scene, then verify and propose edits only for flagged spans."""
+import json
 import logging
+import re
 from sqlalchemy import select
 
 from novel_translator.db.models import Chapter, Character, Paragraph, TranslationRow
@@ -7,6 +9,8 @@ from novel_translator.ingestion.chunker import is_scene_break, split_scenes
 from novel_translator.memory.context import build_context
 from novel_translator.memory.glossary import resolve_glossary
 from novel_translator.memory.names import normalize_names
+from novel_translator.memory.style import get_style
+from novel_translator.memory.voice import read_voice
 from novel_translator.pipeline.quality import quote_matches
 from novel_translator.pipeline.revision import RevisionProviderError, record_review_usage
 from novel_translator.pipeline.validator import validate
@@ -49,16 +53,32 @@ def check_scene(factory, book_id, number, data, client_factory, budget=1600):
             raise RuntimeError("Translation changed elsewhere; reload this chapter")
         if sum(len(p.text) + len(translations[p.stable_id]) for p in group) > 40000:
             raise ValueError("The complete scene exceeds the 40,000 character review limit")
-        context = build_context(session, book_id, number, [(p.stable_id, p.text) for p in group], [], [], budget)
-        scene_characters = context["characters"]
-        style = context.get("style", {})
+        characters = list(session.scalars(select(Character).where(Character.book_id == book_id,
+            Character.approved.is_(True), Character.source_chapter <= number).order_by(Character.name)))
+        source_text = " ".join(p.text for p in group)
+
+        def mentioned(name: str) -> bool:
+            return bool(name and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", source_text))
+
+        scene_characters = []
+        for character in characters:
+            aliases = json.loads(character.aliases)
+            if mentioned(character.name) or any(mentioned(alias) for alias in aliases):
+                voice, rules = read_voice(character.speech_notes)
+                voice_rules = [rule for rule in rules if rule["start"] <= number and
+                               (rule["end"] is None or number <= rule["end"])]
+                scene_characters.append({
+                    "name": character.name,
+                    "thai_name": character.thai_name,
+                    "aliases": aliases,
+                    "speech_notes": voice,
+                    "voice_rules": voice_rules,
+                })
+        style = get_style(session, book_id)
         thai_context = {"drafts": [{"paragraph_id": p.stable_id, "text": translations[p.stable_id]} for p in group],
             "style": {"guide": style.get("guide", ""),
                       "examples": [example["thai"] for example in style.get("examples", [])]},
-            "characters": [{key: character[key] for key in ("name", "thai_name", "aliases", "speech_notes", "voice_rules")}
-                           for character in scene_characters]}
-        characters = list(session.scalars(select(Character).where(Character.book_id == book_id,
-            Character.approved.is_(True), Character.source_chapter <= number)))
+            "characters": scene_characters}
     try:
         client = client_factory()
     except Exception as exc:
