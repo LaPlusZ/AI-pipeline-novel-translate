@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+from threading import Event
 from typing import Protocol
 
 from sqlalchemy import func, select
@@ -18,6 +19,37 @@ from novel_translator.pipeline.discovery import discover_chapter
 from novel_translator.schemas import EntityResponse, SummaryResponse, Translation, TranslationResponse
 
 log = logging.getLogger(__name__)
+
+
+class TranslationCancelled(RuntimeError):
+    """Raised when a translation job stops cooperatively via cancel_event."""
+
+
+def _check_cancelled(cancel_event: Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise TranslationCancelled("Translation cancelled")
+
+
+def reconcile_orphaned_jobs(
+    factory: sessionmaker[Session],
+    book_id: int,
+    reason: str = "Interrupted before completion",
+) -> int:
+    """Mark orphaned running jobs and chunks for a book as failed so they can be retried."""
+    with factory.begin() as session:
+        jobs = list(session.scalars(
+            select(TranslationJob).where(TranslationJob.book_id == book_id, TranslationJob.status == "running")
+        ))
+        for job in jobs:
+            job.status = "failed"
+        chunks = list(session.scalars(
+            select(Chunk).join(Chapter).where(Chapter.book_id == book_id, Chunk.status == "running")
+        ))
+        for chunk in chunks:
+            chunk.status = "failed"
+            if not chunk.error:
+                chunk.error = reason
+        return len(jobs)
 
 
 class Cloud(Protocol):
@@ -90,7 +122,8 @@ def _suggest(session: Session, book_id: int, chapter_no: int, entities: EntityRe
 
 
 def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end: int, settings: Settings,
-                   cloud: Cloud, local: Local | None = None) -> tuple[int, int]:
+                   cloud: Cloud, local: Local | None = None,
+                   cancel_event: Event | None = None) -> tuple[int, int]:
     if start < 1 or end < start or (not local and cloud is None):
         raise ValueError("Invalid chapter range or provider")
     with factory.begin() as session:
@@ -100,15 +133,18 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
         job_id = job.id
     completed = failed = 0
     try:
+        _check_cancelled(cancel_event)
         with factory() as session:
             chapters = list(session.scalars(select(Chapter).where(Chapter.book_id == book_id, Chapter.number.between(start, end)).order_by(Chapter.number)))
         if not chapters:
             raise ValueError("No chapters in requested range")
         for chapter in chapters:
+            _check_cancelled(cancel_event)
             with factory() as session:
                 paras = list(session.scalars(select(Paragraph).where(Paragraph.chapter_id == chapter.id).order_by(Paragraph.number)))
                 chunks = list(session.scalars(select(Chunk).where(Chunk.chapter_id == chapter.id).order_by(Chunk.number)))
             if not local and settings.entity_discovery and hasattr(cloud, "discover") and any(c.status != "completed" for c in chunks):
+                _check_cancelled(cancel_event)
                 try:
                     added, _ = discover_chapter(factory, chapter, paras, cloud, settings.max_attempts)
                     log.info("Chapter %s memory discovery: %s new entries awaiting approval", chapter.number, added)
@@ -117,11 +153,13 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                                 exc_info=True)
             if local and not all(c.status == "completed" for c in chunks):
                 for offset in range(0, len(paras), 20):
+                    _check_cancelled(cancel_event)
                     entities = local.extract("\n\n".join(p.text for p in paras[offset:offset+20]))
                     with factory.begin() as session:
                         _suggest(session, book_id, chapter.number, entities)
             by_id = {p.stable_id: p for p in paras}
             for chunk in chunks:
+                _check_cancelled(cancel_event)
                 if chunk.status == "completed":
                     if chunk.prompt_version != settings.prompt_version or chunk.model_version != cloud.model:
                         raise ValueError(f"Completed chunk {chunk.id} uses a different prompt or model version")
@@ -144,6 +182,7 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                                                        input_tokens=inputs, output_tokens=outputs))
                     translated = []
                     for group in split_scenes(targets):
+                        _check_cancelled(cancel_event)
                         if len(group) == 1 and is_scene_break(group[0][1]):
                             translated.append(Translation(paragraph_id=group[0][0], text=group[0][1]))
                             continue
@@ -164,15 +203,17 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                         dbchunk.error = ""
                     completed += 1
                     log.info("Chapter %s chunk %s completed", chapter.number, chunk.number)
-                except Exception as exc:
+                except BaseException as exc:
+                    message = str(exc) or type(exc).__name__
                     with factory.begin() as session:
                         dbchunk = session.get(Chunk, chunk.id)
                         dbchunk.status = "failed"
-                        dbchunk.error = str(exc)[:2000]
+                        dbchunk.error = message[:2000]
                     failed += 1
                     raise
             summarizer = local or (cloud if settings.continuity_summaries and hasattr(cloud, "summarize") else None)
             if summarizer:
+                _check_cancelled(cancel_event)
                 with factory() as session:
                     exists = session.scalar(select(ChapterSummary).where(ChapterSummary.chapter_id == chapter.id))
                 if not exists:
@@ -190,21 +231,26 @@ def translate_book(factory: sessionmaker[Session], book_id: int, start: int, end
                                     input_tokens=usage[0], output_tokens=usage[1]))
         with factory.begin() as session:
             session.get(TranslationJob, job_id).status = "completed"
-    except Exception:
+    except BaseException:
         with factory.begin() as session:
             session.get(TranslationJob, job_id).status = "failed"
         raise
     return completed, failed
 
 
-def resume_book(factory: sessionmaker[Session], book_id: int, settings: Settings, cloud: Cloud, local: Local | None) -> tuple[int, int]:
+def resume_book(factory: sessionmaker[Session], book_id: int, settings: Settings, cloud: Cloud,
+                local: Local | None, cancel_event: Event | None = None) -> tuple[int, int]:
     with factory() as session:
-        job = session.scalar(select(TranslationJob).where(TranslationJob.book_id == book_id, TranslationJob.status == "failed").order_by(TranslationJob.id.desc()))
-        if not job:
+        job = session.scalar(select(TranslationJob).where(TranslationJob.book_id == book_id)
+                             .order_by(TranslationJob.id.desc()))
+        if not job or job.status not in ("failed", "running"):
             raise ValueError("No failed job to resume")
         if not job.cloud_only and local is None:
             raise ValueError("This job used Ollama; resume without --cloud-only")
-        return translate_book(factory, book_id, job.start_chapter, job.end_chapter, settings, cloud, None if job.cloud_only else local)
+        start, end, cloud_only = job.start_chapter, job.end_chapter, job.cloud_only
+    reconcile_orphaned_jobs(factory, book_id)
+    return translate_book(factory, book_id, start, end, settings, cloud,
+                          None if cloud_only else local, cancel_event=cancel_event)
 
 
 def status_book(factory: sessionmaker[Session], book_id: int) -> dict:

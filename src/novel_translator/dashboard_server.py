@@ -4,7 +4,7 @@ import json
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
@@ -12,15 +12,34 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from novel_translator.config import Settings
 from novel_translator.db.models import Book, Chapter, Chunk, LLMUsage, TranslationJob
-from novel_translator.pipeline.orchestrator import resume_book, translate_book
+from novel_translator.pipeline.orchestrator import reconcile_orphaned_jobs, resume_book, translate_book
 
 
 STATIC = Path(__file__).with_name("static")
 
 
 def make_dashboard_handler(factory: sessionmaker[Session], book_id: int, settings: Settings, providers):
-    state = {"running": False, "error": ""}
+    reconcile_orphaned_jobs(factory, book_id)
+    state: dict = {"running": False, "error": "", "thread": None, "cancel": None}
     lock = Lock()
+
+    def cancel_worker() -> None:
+        with lock:
+            cancel = state["cancel"]
+        if cancel is not None:
+            cancel.set()
+
+    def shutdown_worker(timeout: float = 5.0) -> bool:
+        with lock:
+            cancel = state["cancel"]
+            worker = state["thread"]
+        if cancel is not None:
+            cancel.set()
+        if worker is not None and worker.is_alive():
+            worker.join(timeout=timeout)
+        still_alive = worker is not None and worker.is_alive()
+        reconcile_orphaned_jobs(factory, book_id, "Interrupted during dashboard shutdown")
+        return not still_alive
 
     class DashboardHandler(BaseHTTPRequestHandler):
         def reply(self, status, payload, kind="application/json"):
@@ -105,42 +124,76 @@ def make_dashboard_handler(factory: sessionmaker[Session], book_id: int, setting
                 if exists is None:
                     return self.reply(400, {"error": "No chapters in range"})
             else:
+                with lock:
+                    if state["running"]:
+                        return self.reply(409, {"error": "A translation is already running"})
                 with factory() as session:
-                    job = session.scalar(select(TranslationJob).where(TranslationJob.book_id == book_id,
-                        TranslationJob.status == "failed").order_by(TranslationJob.id.desc()))
-                if job is None:
+                    latest = session.scalar(select(TranslationJob).where(TranslationJob.book_id == book_id)
+                                            .order_by(TranslationJob.id.desc()))
+                if latest is None or latest.status != "failed":
                     return self.reply(400, {"error": "No failed job to retry"})
-                cloud_only = job.cloud_only
-            with lock:
-                if state["running"]:
-                    return self.reply(409, {"error": "A translation is already running"})
-                state["running"], state["error"] = True, ""
+                cloud_only = latest.cloud_only
+
+            cancel = Event()
 
             def work():
                 try:
                     cloud, local = providers(cloud_only)
                     if path.endswith("/start"):
-                        translate_book(factory, book_id, start, end, settings, cloud, local)
+                        translate_book(factory, book_id, start, end, settings, cloud, local, cancel_event=cancel)
                     else:
-                        resume_book(factory, book_id, settings, cloud, local)
-                except Exception as exc:
+                        resume_book(factory, book_id, settings, cloud, local, cancel_event=cancel)
+                except BaseException as exc:
                     with lock:
-                        state["error"] = str(exc)[:2000]
+                        state["error"] = (str(exc) or type(exc).__name__)[:2000]
                 finally:
                     with lock:
                         state["running"] = False
+                        if state["cancel"] is cancel:
+                            state["cancel"] = None
+                        if state["thread"] is worker:
+                            state["thread"] = None
 
-            Thread(target=work, daemon=True).start()
+            worker = Thread(target=work, daemon=True)
+            with lock:
+                if state["running"]:
+                    return self.reply(409, {"error": "A translation is already running"})
+                state["running"], state["error"], state["cancel"], state["thread"] = True, "", cancel, worker
+
+            worker.start()
             self.reply(202, {"started": True})
 
+    DashboardHandler.cancel_worker = staticmethod(cancel_worker)
+    DashboardHandler.shutdown_worker = staticmethod(shutdown_worker)
     return DashboardHandler
+
+
+class DashboardServer(ThreadingHTTPServer):
+    def __init__(self, server_address, RequestHandlerClass, worker_timeout: float = 5.0):
+        self.worker_timeout = worker_timeout
+        super().__init__(server_address, RequestHandlerClass)
+
+    def shutdown(self):
+        cancel_worker = getattr(self.RequestHandlerClass, "cancel_worker", None)
+        if callable(cancel_worker):
+            cancel_worker()
+        super().shutdown()
+
+    def server_close(self):
+        try:
+            shutdown_worker = getattr(self.RequestHandlerClass, "shutdown_worker", None)
+            if callable(shutdown_worker):
+                shutdown_worker(timeout=self.worker_timeout)
+        finally:
+            super().server_close()
 
 
 def serve_dashboard(factory: sessionmaker[Session], book_id: int, settings: Settings, providers, port: int = 8767):
     with factory() as session:
         if session.get(Book, book_id) is None:
             raise ValueError(f"Unknown book ID {book_id}")
-    with ThreadingHTTPServer(("127.0.0.1", port), make_dashboard_handler(factory, book_id, settings, providers)) as server:
+    handler = make_dashboard_handler(factory, book_id, settings, providers)
+    with DashboardServer(("127.0.0.1", port), handler) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"Translation dashboard: {url} (Ctrl+C to stop)")
         webbrowser.open(url)
