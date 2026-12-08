@@ -29,6 +29,8 @@ def parse_chapter(html: bytes, number: int) -> str:
             raise ValueError(f"Chapter {number}: unexpected content element {tag.name}")
     if len(parts) < 2:
         raise ValueError(f"Chapter {number}: no story text found")
+    if re.match(rf"^Chapter\s+{number}(?!\d)", parts[0], re.IGNORECASE):
+        return "\n\n".join(parts) + "\n"
     return f"Chapter {number}\n\n" + "\n\n".join(parts) + "\n"
 
 
